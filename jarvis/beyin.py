@@ -1,5 +1,6 @@
 """Beyin: sesi/metni Gemini'ye verir, sadece anlamını ve yapılacak işi yazılı plan olarak alır."""
 import json
+import re
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime
@@ -21,6 +22,16 @@ CEZA_SURESI = 300  # yoğun/kotası dolu model bu kadar saniye atlanır (503 cev
 YEDEK_GECIKME = 3.0
 TOPLAM_SURE = 15.0   # bundan sonra vazgeç ("bağlantıda sorun var")
 ISTEK_SURESI_MS = 20_000  # takılan istekler arka planda en geç bu kadar sürer
+
+
+def ceza_suresi(hata) -> float:
+    """Model kaç saniye atlansın. 429'da Google ne kadar beklenmesi gerektiğini söyler
+    (günlük kota dolunca ~15 saat): o kadar atla, yoksa her komutta boşa bir istek gider."""
+    if getattr(hata, "code", None) == 429:
+        bulunan = re.search(r"retryDelay['\"]?\s*:\s*['\"](\d+(?:\.\d+)?)s", str(hata))
+        if bulunan:
+            return min(max(CEZA_SURESI, float(bulunan.group(1))), 24 * 3600)
+    return CEZA_SURESI
 
 
 class Adim(BaseModel):
@@ -216,9 +227,11 @@ class Beyin:
                 except genai_errors.APIError as hata:
                     if hata.code not in (404, 429, 500, 503):
                         raise
-                    print(f"({model} kullanılamadı: {hata.code}, {CEZA_SURESI // 60} dk atlanacak)")
-                    gunluk.kaydet(f"gemini {model} {hata.code}, {CEZA_SURESI // 60} dk atlanacak")
-                    self.cezali[model] = time.monotonic() + CEZA_SURESI
+                    ceza = ceza_suresi(hata)
+                    sure = f"{ceza / 3600:.1f} saat" if ceza >= 3600 else f"{ceza // 60:.0f} dk"
+                    print(f"({model} kullanılamadı: {hata.code}, {sure} atlanacak)")
+                    gunluk.kaydet(f"gemini {model} {hata.code}, {sure} atlanacak")
+                    self.cezali[model] = time.monotonic() + ceza
                     son_hata = hata
                     gonder()
                 except Exception as hata:  # zaman aşımı, bağlantı kopması
