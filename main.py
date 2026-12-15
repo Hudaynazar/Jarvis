@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from jarvis import config, eylemler, gunluk, ses, yetenekler
+from jarvis import config, eylemler, gunluk, ses, yerel, yetenekler
 from jarvis.beyin import Beyin
 
 KARSILAMA = ["Ne oldu?", "Efendim?"]
@@ -45,16 +45,21 @@ def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tu
     """Komutu anlar ve adımları sırayla uygular. (söylenecek cevap, aşama süreleri) döndürür."""
     sureler = {}
     t = time.perf_counter()
+    plan = yerel.anla(wav) if wav else None  # sık komutlar: internetsiz, ~0,3 sn
+    if plan:
+        sureler["yerel"] = time.perf_counter() - t
+        gunluk.kaydet("yerel komut")
     try:
-        plan = beyin.dusun(wav=wav, metin=metin)
+        plan = plan or beyin.dusun(wav=wav, metin=metin)
     except Exception as hata:
         print(f"(beyin hatası: {hata})")
         gunluk.hata("beyin", hata)
         if getattr(hata, "code", None) in (429, 503) or isinstance(hata, TimeoutError):
             return "Google'ın ücretsiz sunucuları şu an çok yoğun, birazdan tekrar dener misin?", sureler
         return "Şu an düşünemiyorum, bağlantıda bir sorun var.", sureler
-    sureler["beyin"] = time.perf_counter() - t
-    print(f"📝 Plan: {plan.duyulan!r} -> " + " | ".join(
+    if "yerel" not in sureler:
+        sureler["beyin"] = time.perf_counter() - t
+    print(f"📝 {'Yerel plan' if 'yerel' in sureler else 'Plan'}: {plan.duyulan!r} -> " + " | ".join(
         f"{a.eylem}({', '.join(x for x in (a.hedef, a.konum, a.deger) if x)})" for a in plan.adimlar))
 
     t = time.perf_counter()
@@ -75,6 +80,8 @@ def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tu
         if len(plan.adimlar) > 1:
             print(f"   {'✓' if basarili else '✗'} {adim.eylem}: {sonuc}")
         sonuclar.append((basarili, sonuc, gercek))
+        if basarili and adim.eylem == "yaz":
+            yerel.son_yaz_hedefi = adim.hedef  # tek başına "gönder" için (yalnızca bellekte)
         gunluk.kaydet(f"eylem {adim.eylem} {'tamam' if basarili else 'basarisiz'}")
         onceki = adim
     sureler["eylem"] = time.perf_counter() - t
@@ -148,6 +155,7 @@ def ses_modu(beyin: Beyin) -> None:
         except Exception as hata:
             print(f"(tepsi simgesi açılamadı: {hata})")
     ses.hazirla(KARSILAMA + ONAYLAR + [ANLAYAMADIM])
+    yerel.yukle()
     kulak = simdiki["kulak"] = Kulak()
     kesici = kulak.soz_kesildi_mi if config.SOZ_KESME else None
     print("🎙  Dinliyorum. 'Jarvis' de. (Çıkmak için Ctrl+C" + (" ya da tepsi simgesi > Çıkış)" if tepsi else ")"))
@@ -235,3 +243,13 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\nGörüşürüz.")
     gunluk.kaydet("kapandi")
+    # Arkada iş parçacıkları kalıyor (tepsi simgesi, cevabı beklenen Gemini isteği, ses akışı) ve
+    # Python bunları bekleyip açık kalıyordu: Ctrl+C'den sonra "Görüşürüz" deyip kapanmıyordu.
+    # Tepsideki "Çıkış" gibi doğrudan kapat.
+    if tepsi:
+        try:
+            tepsi.kapat()
+        except Exception:
+            pass
+    sys.stdout.flush()
+    os._exit(0)

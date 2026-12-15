@@ -52,6 +52,20 @@ if (-not (Test-Path "vosk-model\am")) {
     Yaz "Vosk modeli zaten var"
 }
 
+# 4b) Vosk Türkçe modeli (sık komutları internetsiz anlamak için, ~37 MB)
+if (-not (Test-Path "vosk-model-tr\final.mdl")) {
+    Yaz "Vosk Türkçe modeli indiriliyor (alphacephei.com, ~37 MB)"
+    $zip = Join-Path $env:TEMP "vosk-model-small-tr-0.3.zip"
+    Invoke-WebRequest -Uri "https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip" -OutFile $zip -UseBasicParsing
+    $gecici = Join-Path $env:TEMP "jarvis-vosk-tr"
+    if (Test-Path $gecici) { Remove-Item $gecici -Recurse -Force }
+    Expand-Archive -Path $zip -DestinationPath $gecici
+    Move-Item (Join-Path $gecici "vosk-model-small-tr-0.3") "vosk-model-tr"
+    Remove-Item $zip, $gecici -Recurse -Force
+} else {
+    Yaz "Vosk Türkçe modeli zaten var"
+}
+
 # 5) .env
 if (-not (Test-Path ".env")) {
     Yaz ".env oluşturuluyor (.env.example'dan)"

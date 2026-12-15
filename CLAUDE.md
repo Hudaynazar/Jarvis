@@ -77,5 +77,6 @@ powershell -ExecutionPolicy Bypass -File .\kurulum.ps1   # kurulum (tekrar çal�
 `jarvis/beyin.py` Gemini (şema, yedek modeller, paralel yedek istek) · `jarvis/eylemler.py` ajan
 (beyaz liste) · `jarvis/yetenekler.py` dosya, medya, not, zamanlayıcı, Claude Code ·
 `jarvis/pencere.py` Windows API + pycaw · `jarvis/ses.py` edge-tts akışlı ses ·
+`jarvis/yerel.py` sık komutları Vosk Türkçe ile internetsiz anlama ·
 `jarvis/klavye.py` uygulamaların yazma kutusuna yazma (UI Automation + SendInput) ·
 `jarvis/tepsi.py` tepsi simgesi, açılışta başlatma · `jarvis/gunluk.py` teknik log · `jarvis/config.py` `.env`

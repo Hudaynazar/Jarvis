@@ -61,6 +61,11 @@ Model bulunamadı hatası alırsan `.venv\Scripts\python modeller.py` ile listey
     ya da "küçült" dersen küçültür (kapatmaz); küçültülmüşken de yazabilir. Pencereyi kapatırsan (tepsiye inerse)
     WhatsApp açık sohbeti de kapatır, o zaman yazamaz.
   - Pencere: "WhatsApp'ı arka plana al / küçült" (kapatmaz), "öne getir" (tepsideyse geri açar).
+  - Hızlı yerel komutlar (internetsiz, ~0,3-0,6 sn, yalnızca işlemci): "sesi kıs/aç/kapat", "sesi yüzde 50 yap",
+    "müziği durdur/başlat", "sonraki/önceki şarkı", "saat kaç", "gönder", "WhatsApp'ı arka plana al",
+    "WhatsApp'a ... yaz (ve gönder)". Vosk Türkçe modeli (`vosk-model-tr`, ~37 MB indirme, ~90 MB bellek) duyar;
+    cümle kalıba tam uymazsa ya da emin değilse komut Gemini'ye gider. Uygulama adlarını (Discord, Spotify...)
+    iyi duymadığı için onlar Gemini'de. Kapatmak için `.env`: `YEREL_KOMUT=0`.
   - Google/YouTube araması, saat, sohbet.
 - Tepsi simgesi (sağ altta): mavi dinliyor, yeşil seni kaydediyor, sarı düşünüyor, mor konuşuyor, gri duraklatıldı.
   Sağ tık: Duraklat/Sürdür, Windows açılışında başlat, Çıkış.

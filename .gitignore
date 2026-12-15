@@ -4,3 +4,4 @@ onbellek/
 __pycache__/
 vosk-model/
 log/
+vosk-model-tr/

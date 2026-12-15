@@ -24,7 +24,10 @@ CEZA_SURESI = 300  # yoğun/kotası dolu model bu kadar saniye atlanır (503 cev
 # Normal bir ses komutu 1,6-2,2 sn sürüyor (2026-12-15 ölçümü) ama Google tarafında tek bir istek
 # arada 30+ sn takılabiliyor. Bu kadar beklenip cevap yoksa aynı soru yedek modele de sorulur,
 # hangisi önce cevaplarsa o kullanılır.
-YEDEK_GECIKME = 3.0
+YEDEK_GECIKME = 3.0  # baştaki iki model de bu kadar susarsa sıradakine de sor
+BASTAN_PARALEL = 2   # ilk iki (bol kotalı) modele AYNI ANDA sor, ilk geleni al. 2026-12-15 logunda
+                     # komutların yarısında ilk model 3 sn'yi geçti ve toplam 4-7 sn sürdü; bedeli
+                     # her komutun iki modelin günlük kotasından (~500) birer istek harcaması.
 TOPLAM_SURE = 15.0   # bundan sonra vazgeç ("bağlantıda sorun var")
 ISTEK_SURESI_MS = 20_000  # takılan istekler arka planda en geç bu kadar sürer
 
@@ -242,6 +245,8 @@ class Beyin:
             return True
 
         gonder()
+        for _ in range(BASTAN_PARALEL - 1):
+            gonder(gecikme=True)  # kıt kotalı model baştan paralel sorulmaz
         bitis = time.monotonic() + TOPLAM_SURE
         son_hata: Exception | None = None
         while bekleyen:

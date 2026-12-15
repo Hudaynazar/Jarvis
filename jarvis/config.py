@@ -21,6 +21,8 @@ SOZ_KESME = os.getenv("SOZ_KESME", "1").strip() not in ("0", "hayir", "false", "
 KULAKLIK = os.getenv("KULAKLIK", "1").strip() not in ("0", "hayir", "false", "")
 # Başarılı eylemlerde bellekteki kısa bir onayı ("Tamam.") anında söyler; ayrıntılı cevap ekrana
 # yazılır. edge-tts'in ilk sesi 1-2,4 sn sürdüğü için bu cevabı o kadar hızlandırır. 0: her şeyi söyle.
+# Sık komutları (ses, müzik, saat, gönder, WhatsApp) Vosk Türkçe modeliyle internetsiz anla
+YEREL_KOMUT = os.getenv("YEREL_KOMUT", "1").strip() not in ("0", "hayir", "false", "")
 HIZLI_ONAY = os.getenv("HIZLI_ONAY", "1").strip() not in ("0", "hayir", "false", "")
 
 # 0: Gemini'ye açık pencerelerin BAŞLIKLARI gönderilmez, yalnızca program adları (chrome, discord).
