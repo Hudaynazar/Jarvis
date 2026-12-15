@@ -22,7 +22,7 @@ ANLAYAMADIM = "Anlayamadım, tekrar söyler misin?"
 
 
 ACAN = {"uygulama_ac", "klasor_ac", "dosya_ac"}
-PENCERE_ISI = {"uygulama_kapat", "one_getir", "monitore_tasi"}
+PENCERE_ISI = {"uygulama_kapat", "one_getir", "monitore_tasi", "yaz"}  # yeni açılan pencere gelene kadar dene
 
 
 def _uygula(adim, onceki) -> tuple[bool, str]:
@@ -34,6 +34,8 @@ def _uygula(adim, onceki) -> tuple[bool, str]:
         return sonuc
     bitis = time.monotonic() + bekle
     while not sonuc[0] and time.monotonic() < bitis:
+        if adim.eylem == "yaz" and "pencere bulamadım" not in sonuc[1]:
+            break  # pencere var ama yazılamadı: tekrar denersek iki kez yazabilir
         time.sleep(0.5)
         sonuc = eylemler.uygula(adim.eylem, adim.hedef, adim.konum, adim.deger)
     return sonuc

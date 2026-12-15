@@ -338,8 +338,24 @@ def _yazilacak_pencere(hedef: str):
     return next((p for p in pencere.pencereler() if p.hwnd == on and p.program not in _KONSOLLAR), None)
 
 
+def _kutu_adi(ad: str) -> str:
+    """'Ali sohbetine bir mesaj yazın' -> 'Ali sohbetine' (kullanıcı nereye yazıldığını bilsin)."""
+    import re
+    m = re.match(r"(.+?) (sohbetine|kişisine|kanalına)", ad or "")
+    return f"{m.group(1)} {m.group(2)}" if m else ""
+
+
+def _one_getirmeden_olmaz(p, neden: str, ne: str) -> tuple[bool, str] | None:
+    """Arkadan olmadıysa: tam ekran bir şeydeyken (oyun) pencereyi öne getirme."""
+    from . import klavye
+    if klavye.tam_ekran_mi() and not klavye.onde_mi(p.hwnd):
+        return False, f"{p.program} içine arkadan {ne}: {neden}. Oyundayken pencereyi öne getirmiyorum."
+    return None
+
+
 def yaz(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
-    """deger: yazılacak metin. hedef: uygulama (boşsa öndeki pencere). Göndermez."""
+    """deger: yazılacak metin. hedef: uygulama (boşsa öndeki pencere). Göndermez.
+    Önce pencere öne gelmeden yazmayı dener (oyun oynarken de çalışsın diye)."""
     from . import klavye, pencere
     metin = deger.strip()
     if not metin:
@@ -348,6 +364,15 @@ def yaz(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
     if not p:
         return False, (f"'{hedef}' adında açık bir pencere bulamadım." if hedef.strip()
                        else "Hangi uygulamaya yazayım?")
+    try:
+        kutu = klavye.arkadan_yaz(p.hwnd, metin)
+        nereye = _kutu_adi(kutu)
+        gunluk.kaydet("yaz: arkadan")
+        return True, (f"{nereye} yazdım, göndermedim." if nereye else "Yazdım, göndermedim.")
+    except klavye.ArkadanOlmaz as hata:
+        olmaz = _one_getirmeden_olmaz(p, str(hata), "yazamadım")
+        if olmaz:
+            return olmaz
     pencere.one_getir(p)
     if not klavye.one_gelmesini_bekle(p.hwnd):
         return False, f"{p.program} penceresini öne getiremedim, yazmadım."
@@ -355,6 +380,7 @@ def yaz(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
         klavye.kutuya_yaz(p.hwnd, metin)
     except RuntimeError as hata:
         return False, f"{p.program} içine yazamadım: {hata}."
+    gunluk.kaydet("yaz: one getirerek")
     return True, "Yazdım, göndermedim."
 
 
@@ -364,6 +390,15 @@ def gonder(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, str
     p = _yazilacak_pencere(hedef)
     if not p:
         return False, "Hangi uygulamada göndereyim?"
+    try:
+        klavye.arkadan_enter(p.hwnd)
+        return True, "Gönderdim."
+    except klavye.ArkadanOlmaz as hata:
+        olmaz = _one_getirmeden_olmaz(p, str(hata), "gönderemedim")
+        if olmaz:
+            return olmaz
+    except RuntimeError as hata:
+        return False, f"Göndermedim: {hata}."
     if not klavye.onde_mi(p.hwnd):
         pencere.one_getir(p)
         klavye.one_gelmesini_bekle(p.hwnd)

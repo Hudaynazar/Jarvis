@@ -1,22 +1,35 @@
 """Bir uygulamanın yazma kutusuna metin yazma (WhatsApp, Claude, Discord, Not Defteri...).
 
-Yazma kutusu Windows UI Automation ile bulunur (Chromium/Electron uygulamaları da gösterir),
-metin SendInput ile Unicode tuş olayı olarak yazılır (Türkçe harfler ve emoji dahil).
+İki yol var:
+1. ARKADAN (önce bu denenir; oyun oynarken pencere öne gelmez, klavye kullanılmaz):
+   Chromium/Electron/WebView2 uygulamalarında (WhatsApp, Claude, Discord...) sayfa içinde seçili
+   yazma kutusu UI Automation ile bulunur; uygulamanın Chromium penceresine "etkinsin" mesajı
+   (WM_ACTIVATE) ve harfler (WM_CHAR) gönderilir. Chromium bunları gerçek tuş gibi işler; Windows'un
+   öndeki penceresi ve kullanıcının klavyesi hiç değişmez. Pencere küçültülmüşse öne çıkarmadan
+   z sırasının en altına büyütülür, yazılır, yeniden küçültülür. 2026-12-15'te Lexical editörlü bir
+   sayfada (WhatsApp'ın mesaj kutusu da Lexical) denendi; UIA SetValue bu editörde işe yaramadı.
+2. ÖNE GETİREREK (arkadan olmazsa ve kullanıcı tam ekran bir şeyde değilse): pencere öne getirilir,
+   kutu odaklanır, SendInput ile yazılır.
 
 Güvenlik:
-- Her tuştan önce öndeki pencerenin hedef uygulama olduğu kontrol edilir; değilse hiçbir şey
-  yazılmaz (metin yanlışlıkla oyuna ya da başka bir sohbete gitmesin).
+- Arkadan yazma yalnızca sayfa içinde seçili kutu bir yazma kutusuysa (arama kutusu değilse) yapılır
+  ve yazının kutuya düştüğü UI Automation ile geri okunarak doğrulanır.
+- Öne getirme yolunda her parçadan önce pencerenin hâlâ önde olduğu kontrol edilir.
 - Satır sonları boşluğa çevrilir: birçok uygulamada Enter mesajı gönderir.
-- Enter yalnızca ayrı bir "gönder" isteğiyle ve imleç hâlâ o uygulamanın yazma kutusundayken basılır.
+- Enter yalnızca ayrı bir "gönder" isteğiyle basılır.
 """
 import ctypes
 import re
 import time
 from ctypes import wintypes
 
+import psutil
 import uiautomation as auto
 
 user32 = ctypes.windll.user32
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, wintypes.UINT]
 
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
@@ -67,12 +80,31 @@ def on_pencere_pid() -> int:
 GA_ROOT = 2
 
 
+def surecler(pid: int) -> set[int]:
+    """Programın kendisi ve alt süreçleri. WhatsApp'ın sohbet kısmı ayrı bir msedgewebview2
+    sürecinde ve kendi penceresinde: kutuya odaklanınca öndeki pencere o olur (2026-12-15)."""
+    try:
+        return {pid} | {c.pid for c in psutil.Process(pid).children(recursive=True)}
+    except psutil.Error:
+        return {pid}
+
+
 def onde_mi(hwnd: int) -> bool:
-    """Bu pencere gerçekten önde ve görünür mü? (Küçültülmüş pencere Windows'ta hâlâ "önde"
-    sayılabiliyor; 2026-12-15 testinde bu yüzden yazı küçültülmüş pencereye gitti.)"""
+    """Bu pencere (ya da programının alt süreçlerinden biri) gerçekten önde ve görünür mü?
+    Küçültülmüş pencere Windows'ta hâlâ "önde" sayılabiliyor; bu yüzden IsIconic de bakılır."""
     on = user32.GetForegroundWindow()
-    return (bool(on) and user32.GetAncestor(on, GA_ROOT) == user32.GetAncestor(hwnd, GA_ROOT)
-            and not user32.IsIconic(hwnd) and user32.IsWindowVisible(hwnd))
+    if not on or user32.IsIconic(hwnd) or not user32.IsWindowVisible(hwnd):
+        return False
+    return (user32.GetAncestor(on, GA_ROOT) == user32.GetAncestor(hwnd, GA_ROOT)
+            or _pid(on) in surecler(_pid(hwnd)))
+
+
+def tam_ekran_mi() -> bool:
+    """Kullanıcı tam ekran bir şeyde mi (oyun, film, sunum)? Öyleyse pencere öne getirilmez."""
+    durum = ctypes.c_int()
+    if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(durum)) != 0:
+        return False
+    return durum.value in (2, 3, 4)  # QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE
 
 
 def one_gelmesini_bekle(hwnd: int, sure: float = 2.0) -> bool:
@@ -134,7 +166,7 @@ def kutuya_yaz(hwnd: int, metin: str) -> None:
         if not onde_mi(hwnd):
             raise RuntimeError("pencere öne gelmedi, yazmadım")
         odak = auto.GetFocusedControl()
-        if not odak or odak.ProcessId != pid:
+        if not odak or odak.ProcessId not in surecler(pid):
             raise RuntimeError("yazma kutusuna odaklanamadım, yazmadım")
     # Her parçadan önce hâlâ doğru pencerede miyiz? (kullanıcı araya girip pencere değiştirebilir)
     for i in range(0, len(metin), 40):
@@ -161,6 +193,143 @@ def enter_bas(hwnd: int) -> None:
         raise RuntimeError("uygulama önde değil, göndermedim")
     with auto.UIAutomationInitializerInThread(debug=False):
         odak = auto.GetFocusedControl()
-        if not odak or odak.ProcessId != pid or odak.ControlTypeName != "EditControl":
+        if not odak or odak.ProcessId not in surecler(pid) or odak.ControlTypeName != "EditControl":
             raise RuntimeError("imleç bir yazma kutusunda değil, göndermedim")
     _gonder([_tus(vk=VK_RETURN), _tus(vk=VK_RETURN, bayrak=KEYEVENTF_KEYUP)])
+
+
+# ---- Arkadan yazma (pencere öne gelmeden) ----
+
+class ArkadanOlmaz(Exception):
+    """Bu pencerede arkadan yazılamıyor; öne getirerek denenebilir."""
+
+
+WM_ACTIVATE, WM_SETFOCUS, WM_KILLFOCUS = 0x0006, 0x0007, 0x0008
+WM_KEYDOWN, WM_KEYUP, WM_CHAR = 0x0100, 0x0101, 0x0102
+SWP_ALTA = 0x0001 | 0x0002 | 0x0010  # NOSIZE | NOMOVE | NOACTIVATE
+HWND_BOTTOM = 1
+
+
+def _sinif_adi(hwnd: int) -> str:
+    b = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, b, 256)
+    return b.value
+
+
+def _deger(kutu) -> str:
+    try:
+        return (kutu.GetPattern(auto.PatternId.ValuePattern).Value or "").strip()
+    except Exception:
+        return ""
+
+
+def _secili_kutu(hwnd: int):
+    """Sayfa içinde seçili (imlecin durduğu) yazma kutusu ve onu çizen Chromium penceresi."""
+    for deneme in range(4):  # Chromium erişilebilirlik ağacını ilk sorguda açar
+        kutular = [c for c, _ in auto.WalkControl(auto.ControlFromHandle(hwnd), maxDepth=60)
+                   if c.ControlTypeName == "EditControl"]
+        if kutular:
+            break
+        time.sleep(0.6)
+    secili = next((c for c in kutular if c.HasKeyboardFocus and _gorunur(c)[0]), None)
+    if secili is None:
+        raise ArkadanOlmaz("seçili bir yazma kutusu yok (bir sohbet açık mı?)")
+    if _ATLA.search(secili.Name or ""):
+        raise ArkadanOlmaz("seçili kutu bir arama kutusu")
+    ust = secili
+    for _ in range(60):
+        ust = ust.GetParentControl()
+        if ust is None:
+            break
+        h = ust.NativeWindowHandle
+        if h and _sinif_adi(h) == "Chrome_WidgetWin_1":
+            return secili, h
+    raise ArkadanOlmaz("bu uygulamaya arkadan yazamıyorum")
+
+
+class _Arkadan:
+    """Küçültülmüşse görünmeden büyüt, Chromium'a 'etkinsin' de; çıkarken her şeyi geri al.
+    Küçültülmüş Chromium penceresi büyütülürken bazen yine de öne geçiyor (2026-12-15, Edge'de
+    6 denemenin 3'ünde); öyle olursa kullanıcının penceresi hemen geri verilir (her zaman tutmadı,
+    bu yüzden tam ekrandayken o pencereler hiç büyütülmez)."""
+
+    def __init__(self, ana: int, cizen: int):
+        self.ana, self.cizen = ana, cizen
+
+    def _koru(self) -> None:
+        on = user32.GetForegroundWindow()
+        if self.onceki and on != self.onceki and user32.IsWindow(self.onceki):
+            from . import gunluk, pencere
+            gunluk.kaydet("arkadan yaz: on pencere kaydi, geri verildi")
+            pencere.one_getir(pencere.Pencere(self.onceki, _pid(self.onceki), "", "", ""))
+
+    def __enter__(self):
+        self.kucuktu = bool(user32.IsIconic(self.ana))
+        if self.kucuktu and _sinif_adi(self.ana) == "Chrome_WidgetWin_1" and tam_ekran_mi():
+            # Doğrudan Chromium penceresi (Claude, Discord) büyütülürken bazen öne geçiyor;
+            # WhatsApp'ın WinUI penceresi 4 denemede hiç geçmedi. Oyunu riske atma.
+            raise ArkadanOlmaz("pencere küçültülmüş; küçültmeden arkada bırakırsan yazabilirim")
+        self.zaten_onde = onde_mi(self.ana)
+        self.onceki = None if self.zaten_onde else user32.GetForegroundWindow()
+        if self.kucuktu:
+            user32.SetWindowPos(self.ana, HWND_BOTTOM, 0, 0, 0, 0, SWP_ALTA)
+            user32.ShowWindow(self.ana, 4)  # SW_SHOWNOACTIVATE
+            user32.SetWindowPos(self.ana, HWND_BOTTOM, 0, 0, 0, 0, SWP_ALTA)
+            time.sleep(0.05)
+            self._koru()
+            time.sleep(0.25)
+            self._koru()
+        if not self.zaten_onde:
+            user32.PostMessageW(self.cizen, WM_ACTIVATE, 1, 0)
+            user32.PostMessageW(self.cizen, WM_SETFOCUS, 0, 0)
+        return self
+
+    def __exit__(self, *_):
+        if not self.zaten_onde:
+            user32.PostMessageW(self.cizen, WM_ACTIVATE, 0, 0)
+            user32.PostMessageW(self.cizen, WM_KILLFOCUS, 0, 0)
+        if self.kucuktu:
+            time.sleep(0.2)
+            user32.ShowWindow(self.ana, 7)  # SW_SHOWMINNOACTIVE
+            time.sleep(0.05)
+        if self.onceki:
+            self._koru()
+
+
+def _bekle(kosul, sure: float) -> bool:
+    bitis = time.monotonic() + sure
+    while time.monotonic() < bitis:
+        if kosul():
+            return True
+        time.sleep(0.1)
+    return kosul()
+
+
+def arkadan_yaz(hwnd: int, metin: str) -> str:
+    """Pencere öne gelmeden seçili kutuya yazar, yazıldığını doğrular. Kutunun adını döndürür."""
+    metin = " ".join(metin.split())
+    with auto.UIAutomationInitializerInThread(debug=False):
+        kutu, cizen = _secili_kutu(hwnd)
+        with _Arkadan(hwnd, cizen):
+            for kod in _utf16(metin):
+                user32.PostMessageW(cizen, WM_CHAR, kod, 1)
+            yazildi = _bekle(lambda: metin in " ".join(_deger(kutu).split()), 2.0)
+        if not yazildi:
+            raise ArkadanOlmaz("yazı kutuya düşmedi")
+        return kutu.Name or ""
+
+
+def arkadan_enter(hwnd: int) -> None:
+    """Pencere öne gelmeden seçili kutudaki yazıyı gönderir; kutu boşalmazsa hata verir."""
+    with auto.UIAutomationInitializerInThread(debug=False):
+        kutu, cizen = _secili_kutu(hwnd)
+        if not _deger(kutu):
+            raise RuntimeError("kutu boş, gönderecek bir şey yok")
+        tara = user32.MapVirtualKeyW(VK_RETURN, 0) << 16
+        with _Arkadan(hwnd, cizen):
+            user32.PostMessageW(cizen, WM_KEYDOWN, VK_RETURN, 1 | tara)
+            user32.PostMessageW(cizen, WM_CHAR, 0x0D, 1 | tara)
+            user32.PostMessageW(cizen, WM_KEYUP, VK_RETURN, 1 | tara | 0xC0000000)
+            gitti = _bekle(lambda: not _deger(kutu), 2.0)
+        if not gitti:
+            raise RuntimeError("Enter'a bastım ama kutu boşalmadı, gönderildiğinden emin değilim")

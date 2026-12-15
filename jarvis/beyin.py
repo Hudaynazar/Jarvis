@@ -111,7 +111,10 @@ Kullanabileceğin eylemler (her adımın eylemi):
   şu anki saatten farkı saniye olarak hesapla. hedef = neyi hatırlatacağı ("çayı al"), yoksa boş.
 - zamanlayici_iptal: zamanlayıcıyı iptal eder. hedef = hangisi (biliniyorsa), yoksa boş.
 - zamanlayici_durum: kurulu zamanlayıcılarda ne kadar kaldığını söyler.
-- yaz: açık bir uygulamanın yazma kutusuna (mesaj kutusu, Claude'un prompt kutusu, not defteri...)
+- yaz: açık bir uygulamanın yazma kutusuna (Jarvis pencereyi öne getirmeden yazar; oyun oynarken de).
+  Uygulama AÇIK PENCERELER'de varsa yaz'dan önce uygulama_ac ya da one_getir EKLEME ("WhatsApp'a girip
+  ... yaz" -> yalnızca yaz); yalnızca açık değilse önce uygulama_ac.
+  Ayrıntı: açık bir uygulamanın yazma kutusuna (mesaj kutusu, Claude'un prompt kutusu, not defteri...)
   metin yazar, GÖNDERMEZ. hedef = AÇIK PENCERELER'deki program adı ("WhatsApp'a yaz" -> "whatsapp.root"
   gibi listedeki ad); "buraya yaz" ya da uygulama söylenmezse boş. deger = yazılacak metnin TAMAMI,
   kullanıcının söylediği dilde, düzgün yazımla ve noktalamayla; "yaz", "de ki" gibi komut sözlerini
