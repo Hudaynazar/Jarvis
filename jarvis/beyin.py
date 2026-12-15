@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from . import config, eylemler
+from . import config, eylemler, gunluk
 
 YEDEK_MODELLER = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]
 CEZA_SURESI = 300  # yoğun/kotası dolu model bu kadar saniye atlanır (503 cevabı bile saniyeler sürüyor)
@@ -23,21 +23,31 @@ TOPLAM_SURE = 15.0   # bundan sonra vazgeç ("bağlantıda sorun var")
 ISTEK_SURESI_MS = 20_000  # takılan istekler arka planda en geç bu kadar sürer
 
 
-class Plan(BaseModel):
-    duyulan: str   # kullanıcının söylediği (yazıya dökülmüş hali)
+class Adim(BaseModel):
     # Gemini yalnızca bu listeden seçebilir (şemada enum); ajanın bilmediği bir iş uyduramaz
     eylem: Literal[tuple([*eylemler.EYLEMLER, "sohbet"])]
     hedef: str     # klasör adı, uygulama adı, arama sorgusu... yoksa boş
     konum: str     # masaüstü | belgeler | indirilenler | resimler | müzik | videolar | boş
     deger: str     # ses: artır | azalt | kapat | 0-100; monitore_tasi: monitör numarası; yoksa boş
-    cevap: str     # kullanıcıya söylenecek kısa Türkçe cümle
+
+
+class Plan(BaseModel):
+    duyulan: str          # kullanıcının söylediği (yazıya dökülmüş hali)
+    adimlar: list[Adim]   # sırayla uygulanır; çoğu komutta tek adım
+    cevap: str            # kullanıcıya söylenecek kısa Türkçe cümle
 
 
 TALIMAT = """Sen Jarvis'sin: Windows bilgisayarda çalışan, Türkçe konuşan kişisel asistansın.
 Görevin SADECE kullanıcının ne istediğini anlamak ve yapılacak işi plan olarak yazmak.
 İşi sen yapmazsın; planı başka bir program uygular.
 
-Kullanabileceğin eylemler:
+Plan bir ADIM LİSTESİDİR (adimlar). Çoğu komut tek adımdır. Kullanıcı tek cümlede birden fazla
+iş isterse ("Spotify'ı aç ve sesini 30 yap", "Discord'u kapat, Chrome'u ikinci monitöre al") her işi
+söylendiği sırayla ayrı bir adım yap (en fazla 5). Bir adım öncekine "onu", "sesini" diye gönderme
+yapıyorsa hedefi açıkça yaz ("Spotify'ı aç ve sesini 30 yap" -> 2. adımın hedefi "spotify").
+Soru ya da sohbetse tek adım: eylem=sohbet. "cevap" bütün adımları kapsayan tek kısa cümledir.
+
+Kullanabileceğin eylemler (her adımın eylemi):
 - klasor_ac: bir klasörü açar. hedef = kullanıcının söylediği klasör adı, orijinal yazımıyla
   (telaffuz farklı olabilir: "rezona diploy" -> "resona deploy", "gudbay di pi ay" -> "goodbye dpi").
   Klasör listesini sen görmezsin; eşleştirmeyi program yapar, sen sadece adı doğru yaz.
@@ -65,6 +75,26 @@ Kullanabileceğin eylemler:
 - web_ara: Google'da arar. hedef = arama sorgusu.
 - youtube_ac: YouTube'da arar/açar. hedef = arama sorgusu.
 - saat: saati söyler.
+- dosya_ac: bir dosyayı varsayılan programıyla açar. hedef = dosya adı (uzantısız, orijinal yazımıyla);
+  deger = tür söylendiyse: pdf | word | excel | sunum | resim | video | müzik | metin | zip ya da uzantı;
+  konum biliniyorsa doldur. "Son indirdiğim dosyayı aç" -> hedef boş, konum "indirilenler".
+- dosya_ara: dosyanın nerede olduğunu bulur ve klasörünü gösterir ("... dosyası nerede", "bul").
+  hedef/deger/konum dosya_ac gibi.
+- medya: çalan müzik/videoyu yönetir. deger = oynat | duraklat | sonraki | önceki | durdur
+  ("şarkıyı geç" -> sonraki, "müziği durdur" -> duraklat). Ses seviyesi için "ses" eylemi.
+- not_al: kullanıcının not defterine not yazar. hedef = notun metni, kullanıcının söylediği gibi
+  ama düzgün yazılmış ("not al" ya da "aklımda tutmam lazım" gibi sözler hariç). Notu kısaltma.
+- not_oku: son notları okur. deger = kaç not (söylenmediyse boş).
+- zamanlayici: süre dolunca sesli haber verir. deger = SANİYE cinsinden süre, sadece rakam
+  ("5 dakika" -> "300", "1 buçuk saat" -> "5400"). Belli bir saat söylenirse ("saat 18:30'da")
+  şu anki saatten farkı saniye olarak hesapla. hedef = neyi hatırlatacağı ("çayı al"), yoksa boş.
+- zamanlayici_iptal: zamanlayıcıyı iptal eder. hedef = hangisi (biliniyorsa), yoksa boş.
+- zamanlayici_durum: kurulu zamanlayıcılarda ne kadar kaldığını söyler.
+- claude_gorev: uzun sürecek bir işi Claude Code'a (yapay zeka kod/araştırma asistanı) verir;
+  dakikalar sürer, bitince haber verilir. Yalnızca kullanıcı açıkça Claude'a vermeni isterse
+  ("Claude'a sor", "Claude yapsın") ya da araştırma raporu, uzun yazı, kod yazma gibi senin tek
+  cümleyle cevaplayamayacağın bir iş isterse kullan. hedef = görevin tam ve açık Türkçe tarifi
+  (kullanıcının söylediği her ayrıntıyla). Basit soruları kendin cevapla (sohbet).
 - sohbet: soru, sohbet veya yukarıdakilerle yapılamayan bir istek. cevabı kendin ver.
   Yapamayacağın bir işse kibarca yapamadığını söyle.
 
@@ -127,6 +157,8 @@ class Beyin:
         )
         plan = self._uret(icerik, ayar, Plan)
         self.son_duyulan = plan.duyulan
+        if not plan.adimlar:  # boş liste gelirse sohbet say
+            plan.adimlar = [Adim(eylem="sohbet", hedef="", konum="", deger="")]
         return plan
 
     def klasor_sec(self, ad: str, yollar: list[str]) -> int | None:
@@ -175,6 +207,7 @@ class Beyin:
             if not bitenler:  # cevap gecikti: yedek modele de sor, ilk geleni al
                 if gonder():
                     print(f"({' + '.join(bekleyen.values())}: cevap gecikti, yedek model de soruluyor)")
+                    gunluk.kaydet(f"gemini gecikti, yedek soruldu: {' + '.join(bekleyen.values())}")
                 continue
             for f in bitenler:
                 model = bekleyen.pop(f)
@@ -184,11 +217,13 @@ class Beyin:
                     if hata.code not in (404, 429, 500, 503):
                         raise
                     print(f"({model} kullanılamadı: {hata.code}, {CEZA_SURESI // 60} dk atlanacak)")
+                    gunluk.kaydet(f"gemini {model} {hata.code}, {CEZA_SURESI // 60} dk atlanacak")
                     self.cezali[model] = time.monotonic() + CEZA_SURESI
                     son_hata = hata
                     gonder()
                 except Exception as hata:  # zaman aşımı, bağlantı kopması
                     print(f"({model} hata: {type(hata).__name__})")
+                    gunluk.hata(f"gemini {model}", hata)
                     son_hata = hata
                     gonder()
                 else:

@@ -11,7 +11,9 @@
 | Uyandırma | Vosk küçük İngilizce modeli, yalnızca "jarvis" kelimesini dinler (`vosk-model/`) | Bilgisayarında |
 | Kayıt | sounddevice + Silero VAD (`jarvis/veri/silero_vad.onnx`) konuşmanın bittiğini anlar | Bilgisayarında |
 | Anlama (beyin) | Gemini Flash, ücretsiz katman — sesi doğrudan anlar | Google |
-| Ajan | `jarvis/eylemler.py` | Bilgisayarında |
+| Ajan | `jarvis/eylemler.py`, ek yetenekler `jarvis/yetenekler.py` | Bilgisayarında |
+| Tepsi simgesi | `jarvis/tepsi.py` (pystray): durum rengi, duraklat, açılışta başlat, çıkış | Bilgisayarında |
+| Uzun işler | Claude Code (`claude -p`, Claude Pro kotan), ayrı klasörde, komut çalıştıramaz | Anthropic |
 | Pencere ve ses | `jarvis/pencere.py` (Windows API + pycaw): kapat, öne getir, monitöre taşı, uygulama sesleri | Bilgisayarında |
 | Konuşma | edge-tts (`tr-TR-AhmetNeural`), akışla çalınır; yedek: Windows sesi | Microsoft / yerel |
 
@@ -42,6 +44,18 @@ Model bulunamadı hatası alırsan `.venv\Scripts\python modeller.py` ile listey
 - Jarvis konuşurken "Jarvis" dersen susar ve seni dinler (`SOZ_KESME=1`). Hoparlör kullanıyorsan `0` yap.
 - "Ne oldu?" bitmesini beklemeden konuşabilirsin: kulaklıkta kayıt soruyla aynı anda başlar (`KULAKLIK=1`).
   Hoparlör kullanıyorsan `KULAKLIK=0` ve `SOZ_KESME=0` yap; o zaman soru bitince konuş.
+- Ne yapabilir (birden fazlasını tek cümlede söyleyebilirsin: "Spotify'ı aç ve sesini 30 yap"):
+  - Uygulama/klasör aç, kapat, öne getir, monitöre taşı; genel ya da uygulama bazında ses.
+  - Dosya: "masaüstündeki rapor pdf'ini aç", "son indirdiğim dosyayı aç", "goodbye dpi readme nerede".
+  - Medya: "şarkıyı geç", "müziği durdur", "önceki şarkı".
+  - Not: "not al, süt almayı unutma", "notlarımı oku" (Obsidian kasasında `Inbox/Jarvis notlari.md`).
+  - Zamanlayıcı: "10 dakika sonra çayı hatırlat", "saat 23:30'da uyumamı hatırlat", "ne kadar kaldı", "iptal et".
+  - Claude'a iş: "Claude'a sor, asyncio'yu anlatan kısa bir özet dosyası yazsın". Claude `Belgeler\Jarvis Claude`
+    klasöründe çalışır, bitince Jarvis haber verir. İlk kullanımdan önce terminalde bir kez `claude` yazıp giriş yap.
+  - Google/YouTube araması, saat, sohbet.
+- Tepsi simgesi (sağ altta): mavi dinliyor, yeşil seni kaydediyor, sarı düşünüyor, mor konuşuyor, gri duraklatıldı.
+  Sağ tık: Duraklat/Sürdür, Windows açılışında başlat, Çıkış.
+- Windows açılışında başlatma: tepsi menüsünden ya da `.venv\Scripts\python main.py --otomatik-baslat ac` (`kapat`).
 - Her komuttan sonra ekranda süreler görünür: `⏱  beyin 1.82s · eylem 0.00s · ilk ses 0.05s · cevaba kadar 1.87s`.
 - Hız: Gemini 3 sn içinde cevap vermezse aynı soru yedek modele de sorulur, ilk gelen kullanılır (en fazla 15 sn).
   Başarılı eylemlerde Jarvis anında "Tamam." der, ayrıntılı cevap ekrana yazılır (`HIZLI_ONAY=1`; tam cevap için `0`).
@@ -49,12 +63,21 @@ Model bulunamadı hatası alırsan `.venv\Scripts\python modeller.py` ile listey
 ## Gizlilik
 
 - Konuşmalar, ses kayıtları ve cevaplar **diske yazılmaz**; yalnızca Jarvis açıkken ekranda görünür.
-- Diske yazılan tek şey `onbellek/uygulamalar.json`: yüklü uygulamaların ad listesi (açılış hızlı olsun diye).
-- Komut sesi, açık pencere başlıkları ve yüklü uygulama adları her komutta Gemini'ye gönderilir. Gemini ücretsiz katmanında Google bu verileri ürünlerini geliştirmek için kullanabilir.
+- Diske yazılanlar:
+  - `onbellek/uygulamalar.json`: yüklü uygulamaların ad listesi (açılış hızlı olsun diye).
+  - `log/jarvis-YYYY-AA-GG.log` (7 gün): yalnızca teknik olaylar (eylem türü, başarılı mı, süreler, hata türü ve
+    kod satırı). Söylediklerin, cevaplar, dosya/pencere/uygulama adları ve hata mesajlarının metni yazılmaz. `LOG=0` kapatır.
+  - Yalnızca "not al" dediğinde, notun metni Obsidian kasana.
+  - Claude'a verdiğin işlerin çıktı dosyaları `Belgeler\Jarvis Claude` klasörüne.
+- Dosya adları Gemini'ye gönderilmez (dosya eşleştirmesi bilgisayarında yapılır).
+- Komut sesi, açık pencere başlıkları ve yüklü uygulama adları her komutta Gemini'ye gönderilir. Başlıkları göndermek
+  istemezsen `PENCERE_BASLIKLARI=0` (yalnızca program adları gider). Gemini ücretsiz katmanında Google bu verileri
+  ürünlerini geliştirmek için kullanabilir.
 
 ## Yeni yetenek eklemek
 
-1. `jarvis/eylemler.py` içine `(hedef, konum, deger) -> (başarılı, mesaj)` döndüren bir fonksiyon yaz, `EYLEMLER`'e ekle.
+1. `jarvis/yetenekler.py` içine `(hedef, konum, deger) -> (başarılı, mesaj)` döndüren bir fonksiyon yaz, oradaki `EYLEMLER`'e ekle
+   (sonucu her zaman söylenecekse `BILGI_VEREN`'e de).
 2. `jarvis/beyin.py` içindeki `TALIMAT`'a eylemin adını ve ne yaptığını yaz.
 
 ## Notlar

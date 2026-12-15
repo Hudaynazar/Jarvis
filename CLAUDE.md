@@ -42,7 +42,9 @@ Bitirirken kullanıcıya hangi notları güncellediğini söyle.
 
 - Sıfır harcama: ücretli API yok. Beyin Gemini ücretsiz katmanı.
 - Konuşmalar, ses kayıtları ve cevaplar diske YAZILMAZ; yalnızca ekranda görünür.
-  Diskteki tek önbellek `onbellek/uygulamalar.json` (uygulama adları).
+  Diskteki tek önbellek `onbellek/uygulamalar.json` (uygulama adları). İstisnalar (kullanıcı onayladı):
+  `log/` yalnızca teknik olaylar (`jarvis/gunluk.py`: kullanıcı metni, ad, hata mesajı metni YASAK);
+  "not al" dendiğinde notun metni Obsidian'a; Claude işlerinin çıktısı `Belgeler/Jarvis Claude`.
 - Uyandırma düz "Jarvis" (Vosk). Kullanıcı kulaklık kullanır, oyun oynar (odak çalınmaz).
 - git push yalnızca kullanıcı isteyince. `.env` asla commit edilmez.
 - Depo HERKESE AÇIK: https://github.com/Hudaynazar/Jarvis (`origin`). Push'tan önce gönderilecek
@@ -60,13 +62,19 @@ powershell -ExecutionPolicy Bypass -File .\kurulum.ps1   # kurulum (tekrar çal�
 - Gerçek mikrofon olmadan test: `jarvis.dinleme.Kulak`'tan türeyen bir sınıfta `self.akis.stop()`
   yapıp `kuyruk`'a edge-tts ile üretilmiş 16 kHz sesi 1280 örneklik parçalarla (gerçek zamanlı
   için parça başına 0,08 sn bekleyerek) koy; `main.ses_modu`'nu bir iş parçacığında çalıştır.
+  Komutların arasında da gerçek mikrofon gibi sürekli sessizlik akıt: akmazsa Vosk cümleyi bitirmez
+  ve sonraki "Jarvis" kaçar (2026-12-15'te yanıltıcı test sonucu verdi). Sentetik "Jarvis, son ..."
+  cümlesi hiç uyandırmıyor; bu sentetik sese özgü, başka cümle kullan.
 - Test sırasında bilgisayarda gerçekten bir şey açılıp kapanmasın diye `eylemler.uygula`'yı
   sahte bir fonksiyonla değiştir.
+- Her iş bitince kullanıcıya denemesi için başlatma komutunu ver (`.venv\Scripts\python main.py`).
 - Değişiklik doğrulanınca commit at (mesaj Türkçe). Kullanıcı gerçek mikrofonla denemeden
   "çalışıyor" deme; "sentetik testte çalıştı" de.
 
 ## Kod haritası
 
-`main.py` döngü · `jarvis/dinleme.py` Vosk + Silero VAD + söz kesme · `jarvis/beyin.py` Gemini
-(şema, yedek modeller, paralel yedek istek) · `jarvis/eylemler.py` ajan (beyaz liste) ·
-`jarvis/pencere.py` Windows API + pycaw · `jarvis/ses.py` edge-tts akışlı ses · `jarvis/config.py` `.env`
+`main.py` döngü (plan = adım listesi) · `jarvis/dinleme.py` Vosk + Silero VAD + söz kesme ·
+`jarvis/beyin.py` Gemini (şema, yedek modeller, paralel yedek istek) · `jarvis/eylemler.py` ajan
+(beyaz liste) · `jarvis/yetenekler.py` dosya, medya, not, zamanlayıcı, Claude Code ·
+`jarvis/pencere.py` Windows API + pycaw · `jarvis/ses.py` edge-tts akışlı ses ·
+`jarvis/tepsi.py` tepsi simgesi, açılışta başlatma · `jarvis/gunluk.py` teknik log · `jarvis/config.py` `.env`

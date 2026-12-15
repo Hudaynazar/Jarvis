@@ -2,15 +2,17 @@
 
   python main.py          -> "Jarvis" ile sesli mod
   python main.py --yazi   -> klavyeden yazarak test (mikrofon gerekmez)
+  python main.py --otomatik-baslat ac|kapat  -> Windows açılışında başlama
 
 Konuşmalar yalnızca ekrana yazılır; ses kayıtları ve cevaplar diske kaydedilmez.
 """
+import os
 import random
 import sys
 import threading
 import time
 
-from jarvis import config, eylemler, ses
+from jarvis import config, eylemler, gunluk, ses, yetenekler
 from jarvis.beyin import Beyin
 
 KARSILAMA = ["Ne oldu?", "Efendim?"]
@@ -19,38 +21,94 @@ YAPAMIYORUM = "Bunu henüz yapamıyorum."
 ANLAYAMADIM = "Anlayamadım, tekrar söyler misin?"
 
 
+ACAN = {"uygulama_ac", "klasor_ac", "dosya_ac"}
+PENCERE_ISI = {"uygulama_kapat", "one_getir", "monitore_tasi"}
+
+
+def _uygula(adim, onceki) -> tuple[bool, str]:
+    """Adımı uygular. Önceki adım bir şey açtıysa pencere/ses oturumu henüz oluşmamış olabilir:
+    o durumda kısa süre tekrar dener ("Discord'u aç ve ikinci monitöre taşı")."""
+    sonuc = eylemler.uygula(adim.eylem, adim.hedef, adim.konum, adim.deger)
+    bekle = 10 if adim.eylem in PENCERE_ISI else 3 if adim.eylem == "ses" else 0
+    if sonuc[0] or not bekle or not onceki or onceki.eylem not in ACAN:
+        return sonuc
+    bitis = time.monotonic() + bekle
+    while not sonuc[0] and time.monotonic() < bitis:
+        time.sleep(0.5)
+        sonuc = eylemler.uygula(adim.eylem, adim.hedef, adim.konum, adim.deger)
+    return sonuc
+
+
 def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tuple[str, dict]:
-    """Komutu anlar ve uygular. (söylenecek cevap, aşama süreleri) döndürür."""
+    """Komutu anlar ve adımları sırayla uygular. (söylenecek cevap, aşama süreleri) döndürür."""
     sureler = {}
     t = time.perf_counter()
     try:
         plan = beyin.dusun(wav=wav, metin=metin)
     except Exception as hata:
         print(f"(beyin hatası: {hata})")
+        gunluk.hata("beyin", hata)
         return "Şu an düşünemiyorum, bağlantıda bir sorun var.", sureler
     sureler["beyin"] = time.perf_counter() - t
-    print(f"📝 Plan: {plan.model_dump()}")
+    print(f"📝 Plan: {plan.duyulan!r} -> " + " | ".join(
+        f"{a.eylem}({', '.join(x for x in (a.hedef, a.konum, a.deger) if x)})" for a in plan.adimlar))
 
     t = time.perf_counter()
-    if plan.eylem == "sohbet":
-        cevap = plan.cevap
-    elif plan.eylem not in eylemler.EYLEMLER:
-        # Şema buna izin vermez ama yine de: yapılmayan bir işe "yaptım" deme
-        print(f"(bilinmeyen eylem: {plan.eylem})")
-        cevap = YAPAMIYORUM
-    else:
-        basarili, sonuc = eylemler.uygula(plan.eylem, plan.hedef, plan.konum, plan.deger)
-        # başarılıysa beynin doğal cevabı; saat ya da yedek yol ise ajanın gerçek sonucu
-        gercek = not basarili or plan.eylem == "saat" or eylemler.YEDEK_KULLANILDI
-        cevap = sonuc if gercek else (plan.cevap or sonuc)
-        if basarili and not gercek and config.HIZLI_ONAY:
+    sohbet_var = any(a.eylem == "sohbet" for a in plan.adimlar)
+    sonuclar: list[tuple[bool, str, bool]] = []  # (başarılı, ajanın mesajı, gerçek mesaj söylensin mi)
+    onceki = None
+    for adim in plan.adimlar[:5]:
+        if adim.eylem == "sohbet":
+            continue
+        if adim.eylem not in eylemler.EYLEMLER:
+            # Şema buna izin vermez ama yine de: yapılmayan bir işe "yaptım" deme
+            print(f"(bilinmeyen eylem: {adim.eylem})")
+            gunluk.kaydet(f"bilinmeyen eylem {adim.eylem}")
+            sonuclar.append((False, YAPAMIYORUM, True))
+            continue
+        basarili, sonuc = _uygula(adim, onceki)
+        gercek = not basarili or adim.eylem in eylemler.BILGI_VEREN or eylemler.YEDEK_KULLANILDI
+        if len(plan.adimlar) > 1:
+            print(f"   {'✓' if basarili else '✗'} {adim.eylem}: {sonuc}")
+        sonuclar.append((basarili, sonuc, gercek))
+        gunluk.kaydet(f"eylem {adim.eylem} {'tamam' if basarili else 'basarisiz'}")
+        onceki = adim
+    sureler["eylem"] = time.perf_counter() - t
+
+    if not sonuclar:  # sohbet
+        cevap = plan.cevap or ANLAYAMADIM
+    elif all(b and not g for b, _, g in sonuclar):
+        # hepsi başarılı: beynin doğal cevabı (ya da anında kısa onay)
+        cevap = plan.cevap or " ".join(m for _, m, _ in sonuclar)
+        if config.HIZLI_ONAY and not sohbet_var:
             print(f"💬 {cevap}")
             beyin.hatirla(plan.duyulan, cevap)  # bağlam için ayrıntılı cevap kalsın
-            sureler["eylem"] = time.perf_counter() - t
             return random.choice(ONAYLAR), sureler
-    sureler["eylem"] = time.perf_counter() - t
+    elif len(sonuclar) == 1:
+        cevap = sonuclar[0][1]
+    else:
+        # birden çok adım, en az biri başarısız ya da bilgi veriyor: her adımın gerçek sonucu
+        cevap = " ".join(m for _, m, _ in sonuclar)
     beyin.hatirla(plan.duyulan, cevap)
     return cevap, sureler
+
+
+tepsi = None  # sistem tepsisi simgesi (TEPSI=1 ve sesli modda)
+
+
+def durum(ad: str) -> None:
+    if tepsi:
+        tepsi.durum(ad)
+
+
+def bildir(metin: str) -> None:
+    """Zamanlayıcı ve Claude gibi arka plan işlerinden gelen haber: ekrana yaz ve söyle."""
+    print(f"\n🔔 {metin}")
+    eski = tepsi.son_durum if tepsi else None
+    durum("konusuyor")
+    ses.konus(metin)
+    if eski:
+        durum(eski)
 
 
 def sureleri_yaz(sureler: dict, baslangic: float) -> None:
@@ -60,9 +118,11 @@ def sureleri_yaz(sureler: dict, baslangic: float) -> None:
     bitis = ses.son_ilk_ses_ani or time.perf_counter()
     parcalar = " · ".join(f"{ad} {sn:.2f}s" for ad, sn in sureler.items())
     print(f"⏱  {parcalar} · cevaba kadar {bitis - baslangic:.2f}s")
+    gunluk.kaydet(f"sure {parcalar} · cevaba kadar {bitis - baslangic:.2f}s")
 
 
 def yazi_modu(beyin: Beyin) -> None:
+    yetenekler.BILDIR = bildir
     ses.hazirla(ONAYLAR + [ANLAYAMADIM])
     print("Yazı modu. Çıkmak için boş satır.")
     while metin := input("\nSen: ").strip():
@@ -73,15 +133,26 @@ def yazi_modu(beyin: Beyin) -> None:
 
 
 def ses_modu(beyin: Beyin) -> None:
+    global tepsi
     from jarvis.dinleme import Kulak
+    yetenekler.BILDIR = bildir
+    simdiki = {"kulak": None}
+    if config.TEPSI:
+        try:
+            from jarvis.tepsi import Tepsi
+            tepsi = Tepsi(lambda: simdiki["kulak"], lambda: (gunluk.kaydet("kapandi (tepsi)"), os._exit(0)))
+        except Exception as hata:
+            print(f"(tepsi simgesi açılamadı: {hata})")
     ses.hazirla(KARSILAMA + ONAYLAR + [ANLAYAMADIM])
-    kulak = Kulak()
+    kulak = simdiki["kulak"] = Kulak()
     kesici = kulak.soz_kesildi_mi if config.SOZ_KESME else None
-    print("🎙  Dinliyorum. 'Jarvis' de. (Çıkmak için Ctrl+C)")
+    print("🎙  Dinliyorum. 'Jarvis' de. (Çıkmak için Ctrl+C" + (" ya da tepsi simgesi > Çıkış)" if tepsi else ")"))
     while True:
         try:
+            durum("dinliyor")
             wav = kulak.uyanmayi_bekle()
             print("✨ Uyandım")
+            durum("kayit")
             if wav is None:  # sadece "Jarvis" dendi -> sor ve dinle
                 wav = sor_ve_dinle(kulak)
             sure = (len(wav) - 44) / 32000 if wav else 0
@@ -91,8 +162,10 @@ def ses_modu(beyin: Beyin) -> None:
                 continue
             print(f"🎤 Komut kaydı: {sure:.1f} sn")
             baslangic = time.perf_counter()
+            durum("dusunuyor")
             cevap, sureler = isle(beyin, wav=wav)
             kulak.temizle()  # düşünürken biriken sesi at; konuşurken dinlemeye temiz başla
+            durum("konusuyor")
             kesildi = ses.konus(cevap, kesici=kesici)
             sureleri_yaz(sureler, baslangic)
             if not kesildi:
@@ -102,7 +175,8 @@ def ses_modu(beyin: Beyin) -> None:
             raise
         except Exception as hata:
             print(f"(hata: {type(hata).__name__}: {hata}; devam ediyorum)")
-            kulak = _kulagi_toparla(kulak)
+            gunluk.hata("dongu", hata)
+            kulak = simdiki["kulak"] = _kulagi_toparla(kulak)
             kesici = kulak.soz_kesildi_mi if config.SOZ_KESME else None
 
 
@@ -131,11 +205,13 @@ def _kulagi_toparla(kulak):
         kulak.temizle()
         return kulak
     kulak.kapat()
+    gunluk.kaydet("mikrofon akisi koptu, yeniden baglaniliyor")
     while True:
         time.sleep(3)
         try:
             yeni = Kulak()
             print("🎙  Mikrofon yeniden bağlandı.")
+            gunluk.kaydet("mikrofon yeniden baglandi")
             return yeni
         except Exception as hata:
             print(f"(mikrofon bekleniyor: {hata})")
@@ -143,9 +219,15 @@ def _kulagi_toparla(kulak):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
+    if "--otomatik-baslat" in sys.argv:  # python main.py --otomatik-baslat ac|kapat
+        from jarvis.tepsi import otomatik_baslat
+        print(otomatik_baslat(sys.argv[-1] in ("ac", "aç", "1", "on")))
+        sys.exit()
+    gunluk.kaydet(f"basladi ({'yazi' if '--yazi' in sys.argv else 'ses'} modu)")
     beyin = Beyin()
     eylemler.SECICI = beyin.klasor_sec  # belirsiz klasör adlarında birkaç adayı Gemini'ye sor
     try:
         yazi_modu(beyin) if "--yazi" in sys.argv else ses_modu(beyin)
     except KeyboardInterrupt:
         print("\nGörüşürüz.")
+    gunluk.kaydet("kapandi")

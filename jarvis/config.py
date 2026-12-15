@@ -23,6 +23,23 @@ KULAKLIK = os.getenv("KULAKLIK", "1").strip() not in ("0", "hayir", "false", "")
 # yazılır. edge-tts'in ilk sesi 1-2,4 sn sürdüğü için bu cevabı o kadar hızlandırır. 0: her şeyi söyle.
 HIZLI_ONAY = os.getenv("HIZLI_ONAY", "1").strip() not in ("0", "hayir", "false", "")
 
+# 0: Gemini'ye açık pencerelerin BAŞLIKLARI gönderilmez, yalnızca program adları (chrome, discord).
+PENCERE_BASLIKLARI = os.getenv("PENCERE_BASLIKLARI", "1").strip() not in ("0", "hayir", "false", "")
+# Sistem tepsisinde simge (durum rengi, duraklat, Windows açılışında başlat, çıkış).
+TEPSI = os.getenv("TEPSI", "1").strip() not in ("0", "hayir", "false", "")
+
+# "Jarvis, not al": Obsidian kasası (boşsa Obsidian ayarlarından "Developer Brain" bulunur) ve dosya
+OBSIDIAN_KASA = os.getenv("OBSIDIAN_KASA", "").strip()
+NOT_DOSYASI = os.getenv("NOT_DOSYASI", "Inbox/Jarvis notlari.md").strip()
+# Claude Code'a devredilen işler: claude.exe yolu (boşsa bulunur) ve çalışma klasörü
+# (boşsa Belgeler/Jarvis Claude). Claude yalnızca bu klasöre yazabilir, komut çalıştıramaz.
+CLAUDE_YOLU = os.getenv("CLAUDE_YOLU", "").strip()
+CLAUDE_KLASORU = os.getenv("CLAUDE_KLASORU", "").strip()
+
+# Teknik günlük (log/ klasörü, 7 gün): yalnızca hatalar, süreler, eylem türleri. Söylenenler,
+# cevaplar, dosya/pencere adları YAZILMAZ. 0: hiç günlük tutma.
+LOG = os.getenv("LOG", "1").strip() not in ("0", "hayir", "false", "")
+
 ORNEKLEME = 16000          # Vosk ve Silero VAD 16 kHz bekler
 PARCA = 1280               # 80 ms'lik parçalar
 

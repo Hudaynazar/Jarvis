@@ -107,9 +107,17 @@ def _windows_sesi(metin: str) -> None:
     )
 
 
+_konusma_kilidi = threading.Lock()  # zamanlayıcı/Claude bildirimi ile cevap üst üste binmesin
+
+
 def konus(metin: str, kesici=None) -> bool:
     """Metni söyler. kesici: konuşma sırasında sık sık çağrılır, True dönerse konuşma kesilir.
-    Kesildiyse True döndürür."""
+    Kesildiyse True döndürür. Aynı anda tek konuşma: diğeri bitmesini bekler."""
+    with _konusma_kilidi:
+        return _konus(metin, kesici)
+
+
+def _konus(metin: str, kesici=None) -> bool:
     global son_ilk_ses, son_ilk_ses_ani
     son_ilk_ses = son_ilk_ses_ani = None
     if not metin:
@@ -149,6 +157,8 @@ def konus(metin: str, kesici=None) -> bool:
         son_ilk_ses = son_ilk_ses_ani - baslangic
     if hata and oynatici.ilk_ses_zamani is None and not kesildi:
         print(f"(edge-tts çalışmadı: {hata[0]}; Windows sesi kullanılıyor)")
+        from . import gunluk
+        gunluk.hata("edge-tts", hata[0])
         _windows_sesi(metin)
     return kesildi
 

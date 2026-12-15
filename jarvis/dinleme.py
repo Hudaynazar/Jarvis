@@ -57,6 +57,7 @@ class Kulak:
         self.vosk = vosk.Model(str(config.KOK / "vosk-model"))
         self.vad = SesAlgilayici()
         self.bekleyen: tuple[bool, np.ndarray | None] | None = None  # söz kesmede yakalanan uyanma
+        self.duraklatildi = False  # tepsiden "Duraklat": "Jarvis" aranmaz
         self.temizle()
         self.akis = sd.InputStream(
             samplerate=config.ORNEKLEME, channels=1, dtype="int16",
@@ -121,8 +122,17 @@ class Kulak:
     def uyanmayi_bekle(self) -> bytes | None:
         """'Jarvis' duyulunca döner. Aynı nefeste komut da söylendiyse onun WAV'ını döndürür."""
         sonuc, self.bekleyen = self.bekleyen, None
+        duraklatilmisti = False
         while sonuc is None:
-            sonuc = self._besle(self._parca())
+            parca = self._parca()
+            if self.duraklatildi:  # tepsiden duraklatıldı: ses okunur ama "Jarvis" aranmaz
+                duraklatilmisti = True
+                continue
+            if duraklatilmisti:  # sürdürüldü: duraklatma sırasındaki sesle başlama
+                duraklatilmisti = False
+                self.temizle()
+                continue
+            sonuc = self._besle(parca)
         _, devam = sonuc
         if devam is not None and len(devam):
             # sen susana kadar kaydetmeye devam et

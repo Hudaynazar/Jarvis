@@ -427,6 +427,14 @@ EYLEMLER = {
 }
 
 
+# Bu eylemlerde beynin tahmini cevabı değil, ajanın gerçek mesajı söylenir
+BILGI_VEREN = {"saat"}
+
+# Ek yetenekler ayrı dosyada; yüklenince kendini EYLEMLER ve BILGI_VEREN'e ekler.
+# (Döngüsel içe aktarma bilerek en sonda: hangi modül önce yüklenirse yüklensin çalışır.)
+from . import yetenekler  # noqa: E402,F401
+
+
 def uygula(eylem: str, hedef: str, konum: str, deger: str = "") -> tuple[bool, str] | None:
     """'sohbet' ya da bilinmeyen eylemlerde None döner (beynin cevabı kullanılır)."""
     global YEDEK_KULLANILDI
@@ -437,4 +445,6 @@ def uygula(eylem: str, hedef: str, konum: str, deger: str = "") -> tuple[bool, s
     try:
         return fonk(hedef, konum, deger)
     except Exception as hata:
+        from . import gunluk
+        gunluk.hata(f"eylem {eylem}", hata)
         return False, f"Bunu yaparken bir sorun çıktı: {hata}"

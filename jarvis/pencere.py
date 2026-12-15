@@ -112,6 +112,9 @@ def pencereler() -> list[Pencere]:
 
 def beyin_icin_ozet() -> str:
     """Gemini'ye verilecek kısa liste: 'chrome (YouTube - Google Chrome), spotify (Spotify)'"""
+    from . import config
+    if not config.PENCERE_BASLIKLARI:  # gizlilik: başlıklar (sekme, belge adları) gönderilmez
+        return ", ".join(dict.fromkeys(p.program for p in pencereler()))
     return ", ".join(f"{p.program} ({p.baslik[:60]})" for p in pencereler())
 
 
