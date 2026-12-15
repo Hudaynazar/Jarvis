@@ -56,7 +56,7 @@ def _kacis(metin: str) -> str:
 
 
 def oku(yol: str) -> str:
-    return _calistir("read", f"path={yol}")
+    return _calistir("read", f"path={yol}").replace("\r\n", "\n")  # CRLF ikilenmesin
 
 
 def var_mi(yol: str) -> bool:
@@ -85,7 +85,8 @@ def _ham_yaz(yol: str, metin: str) -> None:
     parcalar = _parcala(metin)
     _calistir("create", f"path={yol}", "content=" + _kacis(parcalar[0].rstrip("\n")) + "\\n", "overwrite")
     for p in parcalar[1:]:
-        _calistir("append", f"path={yol}", "content=" + _kacis("\n" + p.rstrip("\n")) + "\\n")
+        # append kendi satır sonunu ekliyor: başa \n koyunca iki boş satır oluyordu
+        _calistir("append", f"path={yol}", "content=" + _kacis(p.rstrip("\n")) + "\\n")
 
 
 def _dogrula(yol: str, metin: str) -> str:
@@ -133,7 +134,7 @@ def ekle(yol: str, ek: str) -> None:
     ek = ek.strip()
     _kacis(ek)
     for i, p in enumerate(_parcala(ek)):
-        _calistir("append", f"path={yol}", "content=" + _kacis(("\n" if i == 0 else "\n") + p.rstrip("\n")) + "\\n")
+        _calistir("append", f"path={yol}", "content=" + _kacis(p.rstrip("\n")) + "\\n")
     _dogrula(yol, ek)
     print(f"eklendi ve doğrulandı: {yol}")
 
@@ -143,7 +144,8 @@ def listele(sorgu: str = "") -> str:
 
 
 def _metin(arg: str) -> str:
-    return sys.stdin.read() if arg == "-" else Path(arg).read_text(encoding="utf-8")
+    metin = sys.stdin.read() if arg == "-" else Path(arg).read_text(encoding="utf-8")
+    return metin.replace("\r\n", "\n").replace("\r", "\n")
 
 
 if __name__ == "__main__":
