@@ -40,6 +40,8 @@ Model bulunamadı hatası alırsan `.venv\Scripts\python modeller.py` ile listey
 
 - "Jarvis" → "Ne oldu?" → komut. Ya da tek nefeste: "Jarvis, Chrome'u aç".
 - Jarvis konuşurken "Jarvis" dersen susar ve seni dinler (`SOZ_KESME=1`). Hoparlör kullanıyorsan `0` yap.
+- "Ne oldu?" bitmesini beklemeden konuşabilirsin: kulaklıkta kayıt soruyla aynı anda başlar (`KULAKLIK=1`).
+  Hoparlör kullanıyorsan `KULAKLIK=0` ve `SOZ_KESME=0` yap; o zaman soru bitince konuş.
 - Her komuttan sonra ekranda süreler görünür: `⏱  beyin 1.21s · eylem 0.02s · ilk ses 0.85s · toplam 2.08s`.
 
 ## Gizlilik

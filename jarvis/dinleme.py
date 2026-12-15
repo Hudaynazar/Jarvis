@@ -143,7 +143,7 @@ class Kulak:
         """Konuşma başlayınca kaydeder, ~0.8 sn sessizlikte durur. WAV döndürür (bellekte).
         on_ek verilirse konuşma zaten başlamış sayılır (tek nefes komut)."""
         self.vad.sifirla()
-        on_kayit = collections.deque(maxlen=3)  # konuşmadan önceki 240 ms: ilk hece kesilmesin
+        on_kayit = collections.deque(maxlen=6)  # konuşmadan önceki 480 ms: ilk hece kesilmesin
         kayit, basladi, sessiz, gecen = [], False, 0.0, 0.0
         if on_ek is not None and len(on_ek):
             kayit, basladi = [on_ek], True

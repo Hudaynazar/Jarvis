@@ -7,6 +7,7 @@ Konuşmalar yalnızca ekrana yazılır; ses kayıtları ve cevaplar diske kayded
 """
 import random
 import sys
+import threading
 import time
 
 from jarvis import config, eylemler, ses
@@ -75,9 +76,7 @@ def ses_modu(beyin: Beyin) -> None:
             wav = kulak.uyanmayi_bekle()
             print("✨ Uyandım")
             if wav is None:  # sadece "Jarvis" dendi -> sor ve dinle
-                ses.konus(random.choice(KARSILAMA))
-                kulak.temizle()
-                wav = kulak.komutu_kaydet()
+                wav = sor_ve_dinle(kulak)
             sure = (len(wav) - 44) / 32000 if wav else 0
             if wav is None or sure < 0.4:
                 print(f"(komut gelmedi, kayıt {sure:.1f} sn)")
@@ -98,6 +97,24 @@ def ses_modu(beyin: Beyin) -> None:
             print(f"(hata: {type(hata).__name__}: {hata}; devam ediyorum)")
             kulak = _kulagi_toparla(kulak)
             kesici = kulak.soz_kesildi_mi if config.SOZ_KESME else None
+
+
+def sor_ve_dinle(kulak) -> bytes | None:
+    """ "Ne oldu?" der ve komutu kaydeder.
+    Kulaklıkta kayıt soruyla AYNI ANDA başlar: insanlar soru bitmeden konuşmaya başlar,
+    soru bitince biriken sesi silmek komutun başını (ya da tamamını) kaybettiriyordu."""
+    soru = random.choice(KARSILAMA)
+    kulak.temizle()  # "Jarvis"ten önceki eski sesi at
+    if not config.KULAKLIK:
+        ses.konus(soru)
+        kulak.temizle()  # hoparlörde Jarvis'in kendi sesi mikrofona girmiş olabilir
+        return kulak.komutu_kaydet()
+    soran = threading.Thread(target=ses.konus, args=(soru,), daemon=True)
+    soran.start()
+    try:
+        return kulak.komutu_kaydet()
+    finally:
+        soran.join()
 
 
 def _kulagi_toparla(kulak):

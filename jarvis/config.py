@@ -16,6 +16,9 @@ MIKROFON = os.getenv("MIKROFON", "").strip() or None  # boşsa varsayılan cihaz
 # Jarvis konuşurken "Jarvis" deyince susar. Hoparlör kullanıyorsan Jarvis kendi sesini
 # duyup susabilir; o durumda 0 yap. Kulaklıkta sorun yok.
 SOZ_KESME = os.getenv("SOZ_KESME", "1").strip() not in ("0", "hayir", "false", "")
+# Kulaklıkta mikrofon Jarvis'in sesini duymaz: "Ne oldu?" çalarken kayıt başlar, araya
+# girerek konuşabilirsin. Hoparlör kullanıyorsan 0 yap: soru bitince kayıt başlar.
+KULAKLIK = os.getenv("KULAKLIK", "1").strip() not in ("0", "hayir", "false", "")
 
 ORNEKLEME = 16000          # Vosk ve Silero VAD 16 kHz bekler
 PARCA = 1280               # 80 ms'lik parçalar

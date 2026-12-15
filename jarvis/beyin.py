@@ -1,5 +1,6 @@
 """Beyin: sesi/metni Gemini'ye verir, sadece anlamını ve yapılacak işi yazılı plan olarak alır."""
 import json
+import time
 from datetime import datetime
 
 from google import genai
@@ -12,6 +13,7 @@ from pydantic import BaseModel
 from . import config, eylemler
 
 YEDEK_MODELLER = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]
+CEZA_SURESI = 300  # yoğun/kotası dolu model bu kadar saniye atlanır (503 cevabı bile saniyeler sürüyor)
 
 
 class Plan(BaseModel):
@@ -44,6 +46,9 @@ Kullanabileceğin eylemler:
   bütün pencereleri için. Sadece belli bir pencere kastediliyorsa (ör. "YouTube sekmesi") başlığını yaz.
   Klasör pencereleri "explorer (klasör adı)" diye görünür; onlar için klasör adını yaz.
   "Onu", "bunu" denirse önceki konuşmalarda en son bahsedilen şeyin adını hedef yap.
+  Ama kayıtta hedef yoksa ve "onu/bunu/şunu/aynısını" gibi bir gönderme de yoksa (ör. sadece
+  "kapat" ya da "...u kapat" gibi başı kesik bir ses) hedefi ASLA geçmişten tamamlama:
+  eylem=sohbet, cevap="Neyi kapatayım?" gibi kısa bir soru.
 - ses: ses seviyesini değiştirir. Sadece "sesi ..." denirse hedef boş (bilgisayarın genel sesi);
   bir uygulamanın sesi kastediliyorsa hedef = SES ÇALAN UYGULAMALAR ya da AÇIK PENCERELER
   listesindeki program adı ("Spotify'ın sesini kıs" -> "spotify", "YouTube'un sesini aç" -> "chrome").
@@ -73,7 +78,8 @@ Kurallar:
 - Ses anlaşılmıyorsa eylem=sohbet ve cevap="Anlayamadım, tekrar söyler misin?"
 - ÇOK ÖNEMLİ: Şu anki komut SADECE bu mesajdaki ses kaydında / metindedir. "Önceki konuşmalar"
   yalnızca "onu kapat", "bir daha" gibi göndermeleri anlamak içindir. Önceki bir komutu ASLA
-  kendiliğinden tekrarlama; kayıtta ne duyuyorsan "duyulan"a onu yaz.
+  kendiliğinden tekrarlama; kayıtta ne duyuyorsan "duyulan"a onu yaz. "duyulan"a kayıtta
+  duymadığın bir kelimeyi (ör. geçmişteki bir uygulama adını) asla ekleme.
 """
 
 
@@ -88,10 +94,11 @@ class Beyin:
         self.istemci = genai.Client(api_key=config.GEMINI_API_KEY)
         self.gecmis: list[str] = []  # son birkaç konuşma, bağlam için
         self.son_duyulan = ""
+        self.cezali: dict[str, float] = {}  # model -> ne zamana kadar atlanacak
 
     def dusun(self, wav: bytes | None = None, metin: str | None = None) -> Plan:
         baglam = (f"Şu an: {datetime.now():%d.%m.%Y %H:%M}.\n"
-                  "Son konuşmalar:\n" + ("\n".join(self.gecmis[-6:]) or "(yok)"))
+                  "Son konuşmalar:\n" + ("\n".join(self.gecmis[-4:]) or "(yok)"))
         icerik: list = [baglam.replace("Son konuşmalar:", "Önceki konuşmalar (sadece bağlam):")]
         if wav:
             icerik.append("ŞU ANKİ KOMUT bu ses kaydında:")
@@ -129,15 +136,20 @@ class Beyin:
 
     def _uret(self, icerik: list, ayar: types.GenerateContentConfig, sema: type[BaseModel]):
         son_hata = None
-        # Model yoğunsa / kota dolduysa / kaldırıldıysa sıradakini dene
-        for model in dict.fromkeys([config.GEMINI_MODEL, *YEDEK_MODELLER]):
+        # Model yoğunsa / kota dolduysa / kaldırıldıysa sıradakini dene.
+        # Yakın zamanda hata veren modeller sona alınır: her komutta aynı yavaş 503'ü beklemeyelim.
+        simdi = time.monotonic()
+        sira = list(dict.fromkeys([config.GEMINI_MODEL, *YEDEK_MODELLER]))
+        sira.sort(key=lambda m: self.cezali.get(m, 0) > simdi)  # sıralama kararlı: cezasızlar önde
+        for model in sira:
             try:
                 yanit = self.istemci.models.generate_content(model=model, contents=icerik, config=ayar)
                 return yanit.parsed if isinstance(yanit.parsed, sema) else sema(**json.loads(yanit.text))
             except genai_errors.APIError as hata:
                 if hata.code not in (404, 429, 500, 503):
                     raise
-                print(f"({model} kullanılamadı: {hata.code}, sıradaki deneniyor)")
+                print(f"({model} kullanılamadı: {hata.code}, {CEZA_SURESI // 60} dk atlanacak, sıradaki deneniyor)")
+                self.cezali[model] = time.monotonic() + CEZA_SURESI
                 son_hata = hata
         raise son_hata
 
