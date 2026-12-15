@@ -117,6 +117,13 @@ def konus(metin: str, kesici=None) -> bool:
         return _konus(metin, kesici)
 
 
+# edge-tts bazen ilk sesi 10+ sn geciktiriyor (2026-12-15'te 12,7 sn görüldü): bağlantı takılıyor.
+# Bu kadar beklenip ses gelmezse takılan bağlantı bırakılıp yeni bağlantıyla bir kez daha denenir.
+# (Windows'a geçmek son çare: bu bilgisayarda Türkçe Windows sesi yok, metni İngilizce aksanla okur.)
+ILK_SES_SINIRI = 3.5
+EDGE_DENEME = 2
+
+
 def _konus(metin: str, kesici=None) -> bool:
     global son_ilk_ses, son_ilk_ses_ani
     son_ilk_ses = son_ilk_ses_ani = None
@@ -124,34 +131,47 @@ def _konus(metin: str, kesici=None) -> bool:
         return False
     print(f"🔊 Jarvis: {metin}")
     baslangic = time.perf_counter()
-    oynatici = _Oynatici()
-    iptal = threading.Event()
-    hata: list[Exception] = []
-
-    def uret():
-        try:
-            if metin in _bellek:
-                oynatici.ekle(_bellek[metin])
-            else:
-                asyncio.run(_edge_akis(metin, oynatici, iptal))
-        except Exception as h:  # internet yoksa vb.
-            hata.append(h)
-        finally:
-            oynatici.bitir()
-
-    uretici = threading.Thread(target=uret, daemon=True)
-    uretici.start()
     kesildi = False
-    try:
-        while not oynatici.bitti.wait(0.05):
-            if kesici and kesici():
-                oynatici.durdur()
-                iptal.set()
-                kesildi = True
-                print("✋ Sözüm kesildi")
-                break
-    finally:
-        oynatici.kapat()
+    for deneme in range(1, EDGE_DENEME + 1):
+        oynatici = _Oynatici()
+        iptal = threading.Event()
+        hata: list[Exception] = []
+
+        def uret(oynatici=oynatici, iptal=iptal, hata=hata):
+            try:
+                if metin in _bellek:
+                    oynatici.ekle(_bellek[metin])
+                else:
+                    asyncio.run(_edge_akis(metin, oynatici, iptal))
+            except Exception as h:  # internet yoksa vb.
+                hata.append(h)
+            finally:
+                oynatici.bitir()
+
+        threading.Thread(target=uret, daemon=True).start()
+        deneme_basi = time.perf_counter()
+        gec_kaldi = False
+        try:
+            while not oynatici.bitti.wait(0.05):
+                if kesici and kesici():
+                    oynatici.durdur()
+                    iptal.set()
+                    kesildi = True
+                    print("✋ Sözüm kesildi")
+                    break
+                if (oynatici.ilk_ses_zamani is None and metin not in _bellek and deneme < EDGE_DENEME
+                        and time.perf_counter() - deneme_basi > ILK_SES_SINIRI):
+                    iptal.set()  # takılan bağlantıyı bırak (arka planda kendiliğinden biter)
+                    oynatici.durdur()
+                    gec_kaldi = True
+                    break
+        finally:
+            oynatici.kapat()
+        if not gec_kaldi:
+            break
+        print(f"(ses servisi {ILK_SES_SINIRI:.1f} sn'de cevap vermedi, yeniden bağlanıyorum)")
+        from . import gunluk
+        gunluk.kaydet("edge-tts gec kaldi, yeniden baglanildi")
     if oynatici.ilk_ses_zamani:
         son_ilk_ses_ani = oynatici.ilk_ses_zamani
         son_ilk_ses = son_ilk_ses_ani - baslangic

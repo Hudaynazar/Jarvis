@@ -53,6 +53,9 @@ Model bulunamadı hatası alırsan `.venv\Scripts\python modeller.py` ile listey
   - Zamanlayıcı: "10 dakika sonra çayı hatırlat", "saat 23:30'da uyumamı hatırlat", "ne kadar kaldı", "iptal et".
   - Claude'a iş: "Claude'a sor, asyncio'yu anlatan kısa bir özet dosyası yazsın". Claude `Belgeler\Jarvis Claude`
     klasöründe çalışır, bitince Jarvis haber verir. İlk kullanımdan önce terminalde bir kez `claude` yazıp giriş yap.
+  - Yazma: "WhatsApp'a tamam yaz", "Claude'a şunu yaz: ...", "buraya merhaba yaz" (açık sohbetin/kutunun içine yazar,
+    GÖNDERMEZ). Göndermek için "... yaz ve gönder" ya da ardından "gönder" de. Jarvis yazarken uygulamayı öne getirir;
+    pencere önde değilse ya da yazma kutusu bulunamazsa hiçbir şey yazmaz.
   - Google/YouTube araması, saat, sohbet.
 - Tepsi simgesi (sağ altta): mavi dinliyor, yeşil seni kaydediyor, sarı düşünüyor, mor konuşuyor, gri duraklatıldı.
   Sağ tık: Duraklat/Sürdür, Windows açılışında başlat, Çıkış.

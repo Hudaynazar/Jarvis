@@ -11,3 +11,4 @@ pycaw>=20260927
 psutil
 pystray>=0.19
 pillow>=10.1
+uiautomation>=2.0

@@ -111,6 +111,17 @@ Kullanabileceğin eylemler (her adımın eylemi):
   şu anki saatten farkı saniye olarak hesapla. hedef = neyi hatırlatacağı ("çayı al"), yoksa boş.
 - zamanlayici_iptal: zamanlayıcıyı iptal eder. hedef = hangisi (biliniyorsa), yoksa boş.
 - zamanlayici_durum: kurulu zamanlayıcılarda ne kadar kaldığını söyler.
+- yaz: açık bir uygulamanın yazma kutusuna (mesaj kutusu, Claude'un prompt kutusu, not defteri...)
+  metin yazar, GÖNDERMEZ. hedef = AÇIK PENCERELER'deki program adı ("WhatsApp'a yaz" -> "whatsapp.root"
+  gibi listedeki ad); "buraya yaz" ya da uygulama söylenmezse boş. deger = yazılacak metnin TAMAMI,
+  kullanıcının söylediği dilde, düzgün yazımla ve noktalamayla; "yaz", "de ki" gibi komut sözlerini
+  ve tırnak işaretlerini metne katma, çevirme. Metin İngilizce söylendiyse İngilizce yaz.
+- gonder: yazma kutusundaki metni gönderir (Enter). YALNIZCA kullanıcı açıkça "gönder", "yolla",
+  "ilet" derse ekle: "WhatsApp'a tamam yaz ve gönder" -> yaz(whatsapp.root, "Tamam") + gonder(whatsapp.root).
+  "Yaz" tek başına göndermek değildir.
+  Tek başına "gönder" denirse ve önceki konuşmada bir yaz varsa hedef = o yazının uygulaması;
+  yoksa hedef boş (öndeki pencere).
+  "Claude'a yaz" / "Claude'un kutusuna yaz" -> yaz (açık Claude penceresine); "Claude'a sor/yaptır/araştırt" -> claude_gorev.
 - claude_gorev: uzun sürecek bir işi Claude Code'a (yapay zeka kod/araştırma asistanı) verir;
   dakikalar sürer, bitince haber verilir. Yalnızca kullanıcı açıkça Claude'a vermeni isterse
   ("Claude'a sor", "Claude yapsın") ya da araştırma raporu, uzun yazı, kod yazma gibi senin tek

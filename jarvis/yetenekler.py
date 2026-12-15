@@ -323,6 +323,57 @@ def zamanlayici_durum(hedef: str = "", konum: str = "", deger: str = "") -> tupl
     return True, metin[0].upper() + metin[1:] + "."
 
 
+# ---- Uygulamaların yazma kutusuna yazma (WhatsApp, Claude...). Ayrıntı ve güvenlik: klavye.py ----
+
+_KONSOLLAR = {"windowsterminal", "conhost", "cmd", "powershell", "pwsh", "python", "openconsole"}
+
+
+def _yazilacak_pencere(hedef: str):
+    from . import pencere
+    if hedef.strip():
+        bulunan = eylemler._pencere_bul(hedef)
+        return bulunan[0] if bulunan else None
+    # hedef yoksa: şu an öndeki pencere (Jarvis'in kendi konsolu değilse)
+    on = ctypes.windll.user32.GetForegroundWindow()
+    return next((p for p in pencere.pencereler() if p.hwnd == on and p.program not in _KONSOLLAR), None)
+
+
+def yaz(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
+    """deger: yazılacak metin. hedef: uygulama (boşsa öndeki pencere). Göndermez."""
+    from . import klavye, pencere
+    metin = deger.strip()
+    if not metin:
+        return False, "Ne yazayım?"
+    p = _yazilacak_pencere(hedef)
+    if not p:
+        return False, (f"'{hedef}' adında açık bir pencere bulamadım." if hedef.strip()
+                       else "Hangi uygulamaya yazayım?")
+    pencere.one_getir(p)
+    if not klavye.one_gelmesini_bekle(p.hwnd):
+        return False, f"{p.program} penceresini öne getiremedim, yazmadım."
+    try:
+        klavye.kutuya_yaz(p.hwnd, metin)
+    except RuntimeError as hata:
+        return False, f"{p.program} içine yazamadım: {hata}."
+    return True, "Yazdım, göndermedim."
+
+
+def gonder(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, str]:
+    """Yazma kutusundaki metni gönderir (Enter). Yalnızca kullanıcı açıkça "gönder" derse."""
+    from . import klavye, pencere
+    p = _yazilacak_pencere(hedef)
+    if not p:
+        return False, "Hangi uygulamada göndereyim?"
+    if not klavye.onde_mi(p.hwnd):
+        pencere.one_getir(p)
+        klavye.one_gelmesini_bekle(p.hwnd)
+    try:
+        klavye.enter_bas(p.hwnd)
+    except RuntimeError as hata:
+        return False, f"Göndermedim: {hata}."
+    return True, "Gönderdim."
+
+
 # ---- Claude Code'a iş devretme (kullanıcının Claude Pro kotası, ekstra ücret yok) ----
 # Güvenlik: Claude yalnızca ayrı bir çalışma klasöründe dosya yazabilir; komut çalıştıramaz.
 # DİKKAT (2026-12-15'te denendi): --allowedTools tek başına diğer araçları KAPATMAZ; kullanıcının
@@ -423,9 +474,12 @@ EYLEMLER = {
     "zamanlayici_iptal": zamanlayici_iptal,
     "zamanlayici_durum": zamanlayici_durum,
     "claude_gorev": claude_gorev,
+    "yaz": yaz,
+    "gonder": gonder,
 }
 # Sonucu (beynin tahmini cevabı değil) ajanın gerçek mesajıyla söylenecek eylemler
-BILGI_VEREN = {"dosya_ara", "not_oku", "not_sil", "zamanlayici", "zamanlayici_iptal", "zamanlayici_durum", "claude_gorev"}
+BILGI_VEREN = {"dosya_ara", "not_oku", "not_sil", "zamanlayici", "zamanlayici_iptal", "zamanlayici_durum", "claude_gorev",
+               "yaz", "gonder"}
 
 eylemler.EYLEMLER.update(EYLEMLER)
 eylemler.BILGI_VEREN |= BILGI_VEREN
