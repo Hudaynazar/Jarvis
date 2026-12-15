@@ -1,0 +1,5 @@
+.venv/
+.env
+onbellek/
+__pycache__/
+vosk-model/

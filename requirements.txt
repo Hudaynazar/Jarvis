@@ -1,0 +1,10 @@
+sounddevice
+numpy
+vosk
+google-genai
+edge-tts
+miniaudio
+python-dotenv
+rapidfuzz
+pycaw>=20260927
+psutil

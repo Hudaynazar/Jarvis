@@ -1,0 +1,143 @@
+"""Beyin: sesi/metni Gemini'ye verir, sadece anlamını ve yapılacak işi yazılı plan olarak alır."""
+import json
+from datetime import datetime
+
+from google import genai
+from google.genai import errors as genai_errors
+from google.genai import types
+from pydantic import BaseModel
+
+from . import config, eylemler
+
+YEDEK_MODELLER = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]
+
+
+class Plan(BaseModel):
+    duyulan: str   # kullanıcının söylediği (yazıya dökülmüş hali)
+    eylem: str     # klasor_ac | uygulama_ac | uygulama_kapat | one_getir | monitore_tasi | ses | web_ara | youtube_ac | saat | sohbet
+    hedef: str     # klasör adı, uygulama adı, arama sorgusu... yoksa boş
+    konum: str     # masaüstü | belgeler | indirilenler | resimler | müzik | videolar | boş
+    deger: str     # ses: artır | azalt | kapat | 0-100; monitore_tasi: monitör numarası; yoksa boş
+    cevap: str     # kullanıcıya söylenecek kısa Türkçe cümle
+
+
+TALIMAT = """Sen Jarvis'sin: Windows bilgisayarda çalışan, Türkçe konuşan kişisel asistansın.
+Görevin SADECE kullanıcının ne istediğini anlamak ve yapılacak işi plan olarak yazmak.
+İşi sen yapmazsın; planı başka bir program uygular.
+
+Kullanabileceğin eylemler:
+- klasor_ac: bir klasörü açar. hedef = kullanıcının söylediği klasör adı, orijinal yazımıyla
+  (telaffuz farklı olabilir: "rezona diploy" -> "resona deploy", "gudbay di pi ay" -> "goodbye dpi").
+  Klasör listesini sen görmezsin; eşleştirmeyi program yapar, sen sadece adı doğru yaz.
+  konum biliniyorsa doldur (ör. "masaüstündeki" -> masaüstü). "Masaüstünü aç" -> hedef "masaüstü".
+- uygulama_ac: bir programı açar. hedef = aşağıdaki YÜKLÜ UYGULAMALAR listesindeki adın AYNISI.
+  Kullanıcı yanlış telaffuz edebilir ("klod" -> "claude", "antigraviti" -> "antigravity",
+  "vs kod" -> "visual studio code"); listeden en yakınını seç. Listede yoksa söylediği adı yaz.
+- uygulama_kapat: açık bir programı, pencereyi ya da klasör penceresini kapatır.
+- one_getir: açık bir pencereyi öne getirir ("Discord'u öne getir", "Chrome'a geç").
+- monitore_tasi: açık bir pencereyi başka monitöre taşır. deger = monitör numarası
+  ("ikinci monitöre" -> "2", "birinci/ana monitöre" -> "1"); "öbür/diğer monitöre" denirse boş bırak.
+  Bu üç eylemde hedef = aşağıdaki AÇIK PENCERELER listesindeki program adı (parantez dışındaki kısım):
+  bütün pencereleri için. Sadece belli bir pencere kastediliyorsa (ör. "YouTube sekmesi") başlığını yaz.
+  Klasör pencereleri "explorer (klasör adı)" diye görünür; onlar için klasör adını yaz.
+  "Onu", "bunu" denirse önceki konuşmalarda en son bahsedilen şeyin adını hedef yap.
+- ses: ses seviyesini değiştirir. Sadece "sesi ..." denirse hedef boş (bilgisayarın genel sesi);
+  bir uygulamanın sesi kastediliyorsa hedef = SES ÇALAN UYGULAMALAR ya da AÇIK PENCERELER
+  listesindeki program adı ("Spotify'ın sesini kıs" -> "spotify", "YouTube'un sesini aç" -> "chrome").
+  deger = "artır" ("aç", "yükselt"; sessizdeyse sessizden çıkarır), "azalt" ("kıs", "düşür"),
+  "kapat" ("sustur", "sessize al") ya da 0-100 arası sayı ("yüzde 30 yap", "30'a getir" -> "30").
+- Bu eylemler arka planda çalışır: kullanıcı oyun oynarken bile oyunu öne almadan yapılır.
+- web_ara: Google'da arar. hedef = arama sorgusu.
+- youtube_ac: YouTube'da arar/açar. hedef = arama sorgusu.
+- saat: saati söyler.
+- sohbet: soru, sohbet veya yukarıdakilerle yapılamayan bir istek. cevabı kendin ver.
+  Yapamayacağın bir işse kibarca yapamadığını söyle.
+
+DİL: Kullanıcı Türkçe konuşur ama sık sık İngilizce kelime, uygulama, klasör adı ve
+şarkı/video adı kullanır. İngilizce söylenen her şeyi İngilizce olarak duy ve orijinal
+İngilizce yazımıyla yaz; asla Türkçe harflerle fonetik yazma.
+  Yanlış: "şov dehak", "lofi hip hop" -> "lofay hiphop", "daunlouds", "yutub"
+  Doğru:  "show the hack", "lofi hip hop", "Downloads", "YouTube"
+Arama sorgularını (web_ara, youtube_ac) kullanıcı hangi dilde söylediyse o dilde bırak, çevirme.
+Kullanıcı tamamen İngilizce konuşursa da anla; ama "cevap" her zaman Türkçe olsun.
+
+Kurallar:
+- "getir", "göster", "aç" gibi fiiller klasör/uygulama için açma anlamına gelir. Ama program
+  AÇIK PENCERELER'de zaten varsa "öne getir", "göster", "geç" -> one_getir.
+- Eylem kullanmayan alanları (hedef, konum, deger) boş bırak.
+- cevap kısa olsun (en fazla 1-2 cümle), sesli okunacak; emoji, liste, markdown kullanma.
+- Eylem başarılı olacakmış gibi kısa bir cevap yaz (ör. "Projeler klasörünü açıyorum.").
+- Ses anlaşılmıyorsa eylem=sohbet ve cevap="Anlayamadım, tekrar söyler misin?"
+- ÇOK ÖNEMLİ: Şu anki komut SADECE bu mesajdaki ses kaydında / metindedir. "Önceki konuşmalar"
+  yalnızca "onu kapat", "bir daha" gibi göndermeleri anlamak içindir. Önceki bir komutu ASLA
+  kendiliğinden tekrarlama; kayıtta ne duyuyorsan "duyulan"a onu yaz.
+"""
+
+
+class Secim(BaseModel):
+    sira: int      # seçilen adayın numarası, hiçbiri uymuyorsa 0
+
+
+class Beyin:
+    def __init__(self):
+        if not config.GEMINI_API_KEY:
+            raise SystemExit("GEMINI_API_KEY yok. .env dosyasına anahtarını yaz (README'ye bak).")
+        self.istemci = genai.Client(api_key=config.GEMINI_API_KEY)
+        self.gecmis: list[str] = []  # son birkaç konuşma, bağlam için
+        self.son_duyulan = ""
+
+    def dusun(self, wav: bytes | None = None, metin: str | None = None) -> Plan:
+        baglam = (f"Şu an: {datetime.now():%d.%m.%Y %H:%M}.\n"
+                  "Son konuşmalar:\n" + ("\n".join(self.gecmis[-6:]) or "(yok)"))
+        icerik: list = [baglam.replace("Son konuşmalar:", "Önceki konuşmalar (sadece bağlam):")]
+        if wav:
+            icerik.append("ŞU ANKİ KOMUT bu ses kaydında:")
+            icerik.append(types.Part.from_bytes(data=wav, mime_type="audio/wav"))
+        else:
+            icerik.append(f"ŞU ANKİ KOMUT: {metin}")
+
+        ayar = types.GenerateContentConfig(
+            system_instruction=(TALIMAT
+                                + "\nYÜKLÜ UYGULAMALAR: " + ", ".join(eylemler.uygulama_adlari())
+                                + "\nAÇIK PENCERELER: " + eylemler.pencere.beyin_icin_ozet()
+                                + "\nSES ÇALAN UYGULAMALAR: " + ", ".join(eylemler.pencere.ses_calan_programlar())),
+            response_mime_type="application/json",
+            response_schema=Plan,
+            temperature=0.2,
+        )
+        plan = self._uret(icerik, ayar, Plan)
+        self.son_duyulan = plan.duyulan
+        return plan
+
+    def klasor_sec(self, ad: str, yollar: list[str]) -> int | None:
+        """Yerel eşleşme net değilse: birkaç aday yoldan hangisinin kastedildiğini sorar (küçük, sadece metin)."""
+        liste = "\n".join(f"{i}. {y}" for i, y in enumerate(yollar, 1))
+        soru = (f'Kullanıcı şunu söyledi: "{self.son_duyulan}"\n'
+                f'Açmak istediği klasör adı: "{ad}"\n'
+                f"Bilgisayardaki adaylar:\n{liste}\n"
+                "Kullanıcının kastettiği klasörün numarasını ver. Telaffuz/yazım farkı olabilir. "
+                "Aynı adlı birden çok klasör varsa söylenen konuma uyanı, yoksa en olası olanı "
+                "(masaüstü, belgeler, indirilenler önce) seç. Hiçbiri uymuyorsa 0 ver.")
+        ayar = types.GenerateContentConfig(response_mime_type="application/json",
+                                           response_schema=Secim, temperature=0)
+        sira = self._uret([soru], ayar, Secim).sira
+        print(f"🔎 Aday seçimi: {sira} / {len(yollar)}")
+        return sira - 1 if 1 <= sira <= len(yollar) else None
+
+    def _uret(self, icerik: list, ayar: types.GenerateContentConfig, sema: type[BaseModel]):
+        son_hata = None
+        # Model yoğunsa / kota dolduysa / kaldırıldıysa sıradakini dene
+        for model in dict.fromkeys([config.GEMINI_MODEL, *YEDEK_MODELLER]):
+            try:
+                yanit = self.istemci.models.generate_content(model=model, contents=icerik, config=ayar)
+                return yanit.parsed if isinstance(yanit.parsed, sema) else sema(**json.loads(yanit.text))
+            except genai_errors.APIError as hata:
+                if hata.code not in (404, 429, 500, 503):
+                    raise
+                print(f"({model} kullanılamadı: {hata.code}, sıradaki deneniyor)")
+                son_hata = hata
+        raise son_hata
+
+    def hatirla(self, duyulan: str, cevap: str) -> None:
+        self.gecmis += [f"Kullanıcı: {duyulan}", f"Jarvis: {cevap}"]
+        self.gecmis = self.gecmis[-12:]
