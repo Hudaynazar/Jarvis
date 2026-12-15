@@ -48,7 +48,8 @@ Model bulunamadı hatası alırsan `.venv\Scripts\python modeller.py` ile listey
   - Uygulama/klasör aç, kapat, öne getir, monitöre taşı; genel ya da uygulama bazında ses.
   - Dosya: "masaüstündeki rapor pdf'ini aç", "son indirdiğim dosyayı aç", "goodbye dpi readme nerede".
   - Medya: "şarkıyı geç", "müziği durdur", "önceki şarkı".
-  - Not: "not al, süt almayı unutma", "notlarımı oku" (Obsidian kasasında `Inbox/Jarvis notlari.md`).
+  - Not: "not al, süt almayı unutma", "notlarımı oku", "süt notunu sil", "son notu sil", "bütün notları sil"
+    (Obsidian kasasında `Inbox/Jarvis notlari.md`; silinenler kasadaki `.trash/Jarvis silinen notlar.md` dosyasına gider).
   - Zamanlayıcı: "10 dakika sonra çayı hatırlat", "saat 23:30'da uyumamı hatırlat", "ne kadar kaldı", "iptal et".
   - Claude'a iş: "Claude'a sor, asyncio'yu anlatan kısa bir özet dosyası yazsın". Claude `Belgeler\Jarvis Claude`
     klasöründe çalışır, bitince Jarvis haber verir. İlk kullanımdan önce terminalde bir kez `claude` yazıp giriş yap.

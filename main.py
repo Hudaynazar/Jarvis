@@ -48,6 +48,8 @@ def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tu
     except Exception as hata:
         print(f"(beyin hatası: {hata})")
         gunluk.hata("beyin", hata)
+        if getattr(hata, "code", None) in (429, 503) or isinstance(hata, TimeoutError):
+            return "Google'ın ücretsiz sunucuları şu an çok yoğun, birazdan tekrar dener misin?", sureler
         return "Şu an düşünemiyorum, bağlantıda bir sorun var.", sureler
     sureler["beyin"] = time.perf_counter() - t
     print(f"📝 Plan: {plan.duyulan!r} -> " + " | ".join(

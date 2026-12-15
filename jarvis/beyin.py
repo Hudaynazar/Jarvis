@@ -14,7 +14,12 @@ from pydantic import BaseModel
 
 from . import config, eylemler, gunluk
 
+# Ücretsiz katman (AI Studio'da ölçülen, Google yayınlamıyor; 2026-12): flash-lite modelleri ~500
+# istek/gün, gemini-3.5-flash yalnızca 20/gün. Sıra: bol kotalılar önce, kıt olan en sonda.
 YEDEK_MODELLER = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]
+# Bunlara "cevap gecikti" diye paralel yedek istek gönderilmez (kotası boşa gitmesin);
+# yalnızca önceki modeller HATA verirse denenir.
+KIT_MODELLER = {"gemini-3.5-flash"}
 CEZA_SURESI = 300  # yoğun/kotası dolu model bu kadar saniye atlanır (503 cevabı bile saniyeler sürüyor)
 # Normal bir ses komutu 1,6-2,2 sn sürüyor (2026-12-15 ölçümü) ama Google tarafında tek bir istek
 # arada 30+ sn takılabiliyor. Bu kadar beklenip cevap yoksa aynı soru yedek modele de sorulur,
@@ -96,6 +101,11 @@ Kullanabileceğin eylemler (her adımın eylemi):
 - not_al: kullanıcının not defterine not yazar. hedef = notun metni, kullanıcının söylediği gibi
   ama düzgün yazılmış ("not al" ya da "aklımda tutmam lazım" gibi sözler hariç). Notu kısaltma.
 - not_oku: son notları okur. deger = kaç not (söylenmediyse boş).
+- not_sil: Jarvis'in not defterinden not siler. Hangi not söylendiyse hedef = o notun içinden
+  kelimeler ("süt notunu sil" -> hedef "süt"), deger boş. "Son notu sil" -> deger "son".
+  "Bütün/tüm notları sil", "notları sil", "notlarımı temizle" -> deger "hepsi".
+  "Not", "notlar" her zaman bu not defteridir; "Yapışkan Notlar" (Sticky Notes) uygulamasıyla
+  karıştırma: o uygulama yalnızca adıyla ("yapışkan notları kapat/aç") anılırsa kastedilir.
 - zamanlayici: süre dolunca sesli haber verir. deger = SANİYE cinsinden süre, sadece rakam
   ("5 dakika" -> "300", "1 buçuk saat" -> "5400"). Belli bir saat söylenirse ("saat 18:30'da")
   şu anki saatten farkı saniye olarak hesapla. hedef = neyi hatırlatacağı ("çayı al"), yoksa boş.
@@ -197,13 +207,17 @@ class Beyin:
         simdi = time.monotonic()
         sira = list(dict.fromkeys([config.GEMINI_MODEL, *YEDEK_MODELLER]))
         sira.sort(key=lambda m: self.cezali.get(m, 0) > simdi)  # yakın zamanda hata verenler sona
-        siradaki = iter(sira)
         bekleyen: dict = {}  # future -> model
 
-        def gonder() -> bool:
-            model = next(siradaki, None)
-            if model is None:
+        kalanlar = list(sira)
+
+        def gonder(gecikme: bool = False) -> bool:
+            """Sıradaki modeli sorar. gecikme=True: yalnızca yavaşlık yüzünden, kıt kotalıları atla."""
+            adaylar = [m for m in kalanlar if not (gecikme and m in KIT_MODELLER)]
+            if not adaylar:
                 return False
+            model = adaylar[0]
+            kalanlar.remove(model)
             bekleyen[self.havuz.submit(self._tek, model, icerik, ayar, sema)] = model
             return True
 
@@ -216,7 +230,7 @@ class Beyin:
                 break
             bitenler, _ = wait(bekleyen, timeout=min(YEDEK_GECIKME, kalan), return_when=FIRST_COMPLETED)
             if not bitenler:  # cevap gecikti: yedek modele de sor, ilk geleni al
-                if gonder():
+                if gonder(gecikme=True):
                     print(f"({' + '.join(bekleyen.values())}: cevap gecikti, yedek model de soruluyor)")
                     gunluk.kaydet(f"gemini gecikti, yedek soruldu: {' + '.join(bekleyen.values())}")
                 continue

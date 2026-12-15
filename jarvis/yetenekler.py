@@ -225,6 +225,40 @@ def not_oku(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, st
     return True, f"Son {sayi} not: " + ". ".join(son) + "."
 
 
+def not_sil(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, str]:
+    """hedef: silinecek notun içinden kelimeler; deger: "son" (son not) | "hepsi".
+    Silinen notlar yok edilmez: kasadaki Obsidian çöp klasörüne (.trash) eklenir, geri alınabilir."""
+    dosya = _not_dosyasi()
+    if not dosya or not dosya.exists():
+        return False, "Silinecek not yok."
+    satirlar = dosya.read_text(encoding="utf-8").splitlines()
+    notlar = [i for i, s in enumerate(satirlar) if s.startswith("- ")]
+    if not notlar:
+        return False, "Silinecek not yok."
+    secim = _sade(deger)
+    if secim.startswith(("hep", "tum", "butun")):
+        silinecek = notlar
+    elif _sade(hedef) and not secim.startswith("son"):
+        puanlar = [(fuzz.partial_ratio(_sade(hedef), _sade(satirlar[i].split(" — ", 1)[-1])), i) for i in notlar]
+        en_iyi = max(p for p, _ in puanlar)
+        if en_iyi < 75:
+            return False, f"'{hedef}' ile ilgili bir not bulamadım."
+        silinecek = [max(i for p, i in puanlar if p == en_iyi)]  # aynı puanda en yeni not
+    else:
+        silinecek = [notlar[-1]]  # "son notu sil" ya da belirtilmemiş: en son not
+    cop = (_kasa() or dosya.parent) / ".trash"
+    cop.mkdir(exist_ok=True)
+    with (cop / "Jarvis silinen notlar.md").open("a", encoding="utf-8") as f:
+        f.write(f"\n<!-- {datetime.now():%Y-%m-%d %H:%M} silindi -->\n")
+        f.writelines(satirlar[i] + "\n" for i in silinecek)
+    kalan = [s for i, s in enumerate(satirlar) if i not in set(silinecek)]
+    dosya.write_text("\n".join(kalan) + "\n", encoding="utf-8")
+    if len(silinecek) == 1:
+        metin = satirlar[silinecek[0]].split(" — ", 1)[-1].rstrip(" .!?")
+        return True, f"'{metin}' notunu sildim."
+    return True, f"{len(silinecek)} notun hepsini sildim. Gerekirse Obsidian çöp klasöründen geri alabilirsin."
+
+
 # ---- Zamanlayıcı: sadece bellekte; Jarvis kapanınca silinir ----
 
 _zamanlayicilar: list[dict] = []  # {"etiket", "bitis", "timer"}
@@ -384,13 +418,14 @@ EYLEMLER = {
     "medya": medya,
     "not_al": not_al,
     "not_oku": not_oku,
+    "not_sil": not_sil,
     "zamanlayici": zamanlayici,
     "zamanlayici_iptal": zamanlayici_iptal,
     "zamanlayici_durum": zamanlayici_durum,
     "claude_gorev": claude_gorev,
 }
 # Sonucu (beynin tahmini cevabı değil) ajanın gerçek mesajıyla söylenecek eylemler
-BILGI_VEREN = {"dosya_ara", "not_oku", "zamanlayici", "zamanlayici_iptal", "zamanlayici_durum", "claude_gorev"}
+BILGI_VEREN = {"dosya_ara", "not_oku", "not_sil", "zamanlayici", "zamanlayici_iptal", "zamanlayici_durum", "claude_gorev"}
 
 eylemler.EYLEMLER.update(EYLEMLER)
 eylemler.BILGI_VEREN |= BILGI_VEREN
