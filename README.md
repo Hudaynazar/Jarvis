@@ -57,8 +57,10 @@ Model bulunamadı hatası alırsan `.venv\Scripts\python modeller.py` ile listey
     GÖNDERMEZ). Göndermek için "... yaz ve gönder" ya da ardından "gönder" de.
     WhatsApp, Claude, Discord gibi uygulamalarda pencereyi öne getirmeden, klavyeyi kullanmadan yazar (oyun oynarken
     de): uygulamada yazmak istediğin sohbet açık ve mesaj kutusu seçili olmalı. Arkadan olmazsa ve tam ekran bir
-    şeyde değilsen uygulamayı öne getirip yazar; oyundaysan öne getirmez, söyler. Oyun oynarken en iyisi WhatsApp'ı
-    küçültmeden arkada bırakmak.
+    şeyde değilsen uygulamayı öne getirip yazar; oyundaysan öne getirmez, söyler. WhatsApp'ı "arka plana al"
+    ya da "küçült" dersen küçültür (kapatmaz); küçültülmüşken de yazabilir. Pencereyi kapatırsan (tepsiye inerse)
+    WhatsApp açık sohbeti de kapatır, o zaman yazamaz.
+  - Pencere: "WhatsApp'ı arka plana al / küçült" (kapatmaz), "öne getir" (tepsideyse geri açar).
   - Google/YouTube araması, saat, sohbet.
 - Tepsi simgesi (sağ altta): mavi dinliyor, yeşil seni kaydediyor, sarı düşünüyor, mor konuşuyor, gri duraklatıldı.
   Sağ tık: Duraklat/Sürdür, Windows açılışında başlat, Çıkış.

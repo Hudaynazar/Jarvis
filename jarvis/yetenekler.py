@@ -331,7 +331,7 @@ _KONSOLLAR = {"windowsterminal", "conhost", "cmd", "powershell", "pwsh", "python
 def _yazilacak_pencere(hedef: str):
     from . import pencere
     if hedef.strip():
-        bulunan = eylemler._pencere_bul(hedef)
+        bulunan = eylemler._pencere_bul(hedef, tepsi=True)  # tepsiye inmiş WhatsApp'a da yazılabilsin
         return bulunan[0] if bulunan else None
     # hedef yoksa: şu an öndeki pencere (Jarvis'in kendi konsolu değilse)
     on = ctypes.windll.user32.GetForegroundWindow()
@@ -364,15 +364,22 @@ def yaz(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
     if not p:
         return False, (f"'{hedef}' adında açık bir pencere bulamadım." if hedef.strip()
                        else "Hangi uygulamaya yazayım?")
+    tepsideydi = not pencere.user32.IsWindowVisible(p.hwnd)
     try:
         kutu = klavye.arkadan_yaz(p.hwnd, metin)
         nereye = _kutu_adi(kutu)
         gunluk.kaydet("yaz: arkadan")
         return True, (f"{nereye} yazdım, göndermedim." if nereye else "Yazdım, göndermedim.")
     except klavye.ArkadanOlmaz as hata:
+        if tepsideydi and "seçili bir yazma kutusu yok" in str(hata):
+            # WhatsApp penceresi kapatılınca (tepsiye inince) açık sohbet de kapanıyor (2026-12-15)
+            return False, (f"{p.program} kapalı olduğu için açık bir sohbet yok. Pencereyi kapatmak yerine "
+                           "küçültürsen, ya da 'arka plana al' dersen, açık sohbete yazabilirim.")
         olmaz = _one_getirmeden_olmaz(p, str(hata), "yazamadım")
         if olmaz:
             return olmaz
+    if not pencere.user32.IsWindowVisible(p.hwnd):  # tepsideydi: önce pencereyi geri aç
+        pencere.user32.ShowWindow(p.hwnd, pencere.SW_SHOW)
     pencere.one_getir(p)
     if not klavye.one_gelmesini_bekle(p.hwnd):
         return False, f"{p.program} penceresini öne getiremedim, yazmadım."
@@ -390,16 +397,21 @@ def gonder(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, str
     p = _yazilacak_pencere(hedef)
     if not p:
         return False, "Hangi uygulamada göndereyim?"
+    tepsideydi = not pencere.user32.IsWindowVisible(p.hwnd)
     try:
         klavye.arkadan_enter(p.hwnd)
         return True, "Gönderdim."
     except klavye.ArkadanOlmaz as hata:
+        if tepsideydi:  # kapalı pencerede açık sohbet yok; açıp öne getirmenin anlamı yok
+            return False, f"Göndermedim: {p.program} kapalı, açık bir sohbet yok."
         olmaz = _one_getirmeden_olmaz(p, str(hata), "gönderemedim")
         if olmaz:
             return olmaz
     except RuntimeError as hata:
         return False, f"Göndermedim: {hata}."
     if not klavye.onde_mi(p.hwnd):
+        if not pencere.user32.IsWindowVisible(p.hwnd):
+            pencere.user32.ShowWindow(p.hwnd, pencere.SW_SHOW)
         pencere.one_getir(p)
         klavye.one_gelmesini_bekle(p.hwnd)
     try:

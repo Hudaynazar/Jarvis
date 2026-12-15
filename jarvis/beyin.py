@@ -71,11 +71,15 @@ Kullanabileceğin eylemler (her adımın eylemi):
 - uygulama_ac: bir programı açar. hedef = aşağıdaki YÜKLÜ UYGULAMALAR listesindeki adın AYNISI.
   Kullanıcı yanlış telaffuz edebilir ("klod" -> "claude", "antigraviti" -> "antigravity",
   "vs kod" -> "visual studio code"); listeden en yakınını seç. Listede yoksa söylediği adı yaz.
-- uygulama_kapat: açık bir programı, pencereyi ya da klasör penceresini kapatır.
-- one_getir: açık bir pencereyi öne getirir ("Discord'u öne getir", "Chrome'a geç").
+- uygulama_kapat: açık bir programı, pencereyi ya da klasör penceresini kapatır. YALNIZCA "kapat",
+  "çık", "sonlandır" denirse.
+- kucult: pencereyi görev çubuğuna indirir, programı KAPATMAZ: "arka plana al", "arkaya al", "küçült",
+  "aşağı al", "simge durumuna küçült", "gizle" -> kucult. Bunlar için asla uygulama_kapat kullanma.
+- one_getir: açık bir pencereyi öne getirir ("Discord'u öne getir", "Chrome'a geç"). TEPSİDEKİ
+  PROGRAMLAR'daki bir program için de one_getir (pencereyi geri açar).
 - monitore_tasi: açık bir pencereyi başka monitöre taşır. deger = monitör numarası
   ("ikinci monitöre" -> "2", "birinci/ana monitöre" -> "1"); "öbür/diğer monitöre" denirse boş bırak.
-  Bu üç eylemde hedef = aşağıdaki AÇIK PENCERELER listesindeki program adı (parantez dışındaki kısım):
+  Bu dört eylemde (uygulama_kapat, kucult, one_getir, monitore_tasi) hedef = aşağıdaki AÇIK PENCERELER listesindeki program adı (parantez dışındaki kısım):
   bütün pencereleri için. Sadece belli bir pencere kastediliyorsa (ör. "YouTube sekmesi") başlığını yaz.
   Klasör pencereleri "explorer (klasör adı)" diye görünür; onlar için klasör adını yaz.
   "Onu", "bunu" denirse önceki konuşmalarda en son bahsedilen şeyin adını hedef yap.
@@ -112,7 +116,7 @@ Kullanabileceğin eylemler (her adımın eylemi):
 - zamanlayici_iptal: zamanlayıcıyı iptal eder. hedef = hangisi (biliniyorsa), yoksa boş.
 - zamanlayici_durum: kurulu zamanlayıcılarda ne kadar kaldığını söyler.
 - yaz: açık bir uygulamanın yazma kutusuna (Jarvis pencereyi öne getirmeden yazar; oyun oynarken de).
-  Uygulama AÇIK PENCERELER'de varsa yaz'dan önce uygulama_ac ya da one_getir EKLEME ("WhatsApp'a girip
+  Uygulama AÇIK PENCERELER'de ya da TEPSİDEKİ PROGRAMLAR'da varsa yaz'dan önce uygulama_ac ya da one_getir EKLEME ("WhatsApp'a girip
   ... yaz" -> yalnızca yaz); yalnızca açık değilse önce uygulama_ac.
   Ayrıntı: açık bir uygulamanın yazma kutusuna (mesaj kutusu, Claude'un prompt kutusu, not defteri...)
   metin yazar, GÖNDERMEZ. hedef = AÇIK PENCERELER'deki program adı ("WhatsApp'a yaz" -> "whatsapp.root"
@@ -185,6 +189,8 @@ class Beyin:
             system_instruction=(TALIMAT
                                 + "\nYÜKLÜ UYGULAMALAR: " + ", ".join(eylemler.uygulama_adlari())
                                 + "\nAÇIK PENCERELER: " + eylemler.pencere.beyin_icin_ozet()
+                                + "\nTEPSİDEKİ PROGRAMLAR (penceresi kapalı ama çalışıyor): "
+                                + ", ".join(p.program for p in eylemler.pencere.tepsidekiler())
                                 + "\nSES ÇALAN UYGULAMALAR: " + ", ".join(eylemler.pencere.ses_calan_programlar())),
             response_mime_type="application/json",
             response_schema=Plan,

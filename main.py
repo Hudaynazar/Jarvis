@@ -22,7 +22,7 @@ ANLAYAMADIM = "Anlayamadım, tekrar söyler misin?"
 
 
 ACAN = {"uygulama_ac", "klasor_ac", "dosya_ac"}
-PENCERE_ISI = {"uygulama_kapat", "one_getir", "monitore_tasi", "yaz"}  # yeni açılan pencere gelene kadar dene
+PENCERE_ISI = {"uygulama_kapat", "kucult", "one_getir", "monitore_tasi", "yaz"}  # yeni açılan pencere gelene kadar dene
 
 
 def _uygula(adim, onceki) -> tuple[bool, str]:

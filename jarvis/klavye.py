@@ -18,8 +18,10 @@ Güvenlik:
 - Satır sonları boşluğa çevrilir: birçok uygulamada Enter mesajı gönderir.
 - Enter yalnızca ayrı bir "gönder" isteğiyle basılır.
 """
+import contextlib
 import ctypes
 import re
+import threading
 import time
 from ctypes import wintypes
 
@@ -27,6 +29,18 @@ import psutil
 import uiautomation as auto
 
 user32 = ctypes.windll.user32
+_uia_yerel = threading.local()
+
+
+@contextlib.contextmanager
+def _uia():
+    """UI Automation'ı bu iş parçacığında bir kez başlatır ve AÇIK bırakır. Her işten sonra kapatınca
+    (UIAutomationInitializerInThread) hata nesnesinin tuttuğu COM nesneleri sonradan serbest
+    bırakılırken Python çöküyordu (0x80010108, 2026-12-15'te tepsideki WhatsApp testinde)."""
+    if not getattr(_uia_yerel, "hazir", False):
+        auto.InitializeUIAutomationInCurrentThread()
+        _uia_yerel.hazir = True
+    yield
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                 ctypes.c_int, ctypes.c_int, wintypes.UINT]
@@ -155,7 +169,7 @@ def kutuya_yaz(hwnd: int, metin: str) -> None:
     """Pencere önde olmalı. Yazma kutusunu bulur, odaklar ve metni yazar. Sorun olursa RuntimeError."""
     pid = _pid(hwnd)
     metin = " ".join(metin.split())  # satır sonu yok: Enter mesajı gönderebilir
-    with auto.UIAutomationInitializerInThread(debug=False):
+    with _uia():
         kutu = _kutu_bul(hwnd, pid)
         if kutu is None:
             raise RuntimeError("yazma kutusu bulamadım (bir sohbet ya da sayfa açık mı?)")
@@ -191,7 +205,7 @@ def enter_bas(hwnd: int) -> None:
     pid = _pid(hwnd)
     if not onde_mi(hwnd):
         raise RuntimeError("uygulama önde değil, göndermedim")
-    with auto.UIAutomationInitializerInThread(debug=False):
+    with _uia():
         odak = auto.GetFocusedControl()
         if not odak or odak.ProcessId not in surecler(pid) or odak.ControlTypeName != "EditControl":
             raise RuntimeError("imleç bir yazma kutusunda değil, göndermedim")
@@ -223,38 +237,62 @@ def _deger(kutu) -> str:
         return ""
 
 
-def _secili_kutu(hwnd: int):
-    """Sayfa içinde seçili (imlecin durduğu) yazma kutusu ve onu çizen Chromium penceresi."""
+def _cizen_pencere(kutu) -> int | None:
+    """Kutuyu çizen Chromium penceresi (UIA ebeveyn zincirindeki ilk Chrome_WidgetWin_1)."""
+    ust = kutu
+    for _ in range(60):
+        ust = ust.GetParentControl()
+        if ust is None:
+            return None
+        h = ust.NativeWindowHandle
+        if h and _sinif_adi(h) == "Chrome_WidgetWin_1":
+            return h
+    return None
+
+
+def _secili_kutu(hwnd: int, arka=None):
+    """Sayfa içinde seçili (imlecin durduğu) yazma kutusu ve onu çizen Chromium penceresi.
+    Pencere gizlenince (tepsiye inince) sayfa içi odak kaybolur: arka verilirse Chromium'a
+    'etkinsin' denir, odağı son kutuya kendisi geri verir; o kutu yine bir mesaj kutusu olmalı."""
+    kutular = []
     for deneme in range(4):  # Chromium erişilebilirlik ağacını ilk sorguda açar
         kutular = [c for c, _ in auto.WalkControl(auto.ControlFromHandle(hwnd), maxDepth=60)
                    if c.ControlTypeName == "EditControl"]
         if kutular:
             break
         time.sleep(0.6)
-    secili = next((c for c in kutular if c.HasKeyboardFocus and _gorunur(c)[0]), None)
-    if secili is None:
+
+    def secili():
+        return next((c for c in kutular if c.HasKeyboardFocus and _gorunur(c)[0]), None)
+
+    kutu = secili()
+    if kutu is None and arka is not None:
+        aday = next((c for c in kutular if _ONCELIK.search(c.Name or "") and not _ATLA.search(c.Name or "")
+                     and _gorunur(c)[0]), None)
+        cizen = aday and _cizen_pencere(aday)
+        if cizen:
+            arka.etkinlestir(cizen)
+            _bekle(lambda: secili() is not None, 1.0)
+            kutu = secili()
+    if kutu is None:
         raise ArkadanOlmaz("seçili bir yazma kutusu yok (bir sohbet açık mı?)")
-    if _ATLA.search(secili.Name or ""):
+    if _ATLA.search(kutu.Name or ""):
         raise ArkadanOlmaz("seçili kutu bir arama kutusu")
-    ust = secili
-    for _ in range(60):
-        ust = ust.GetParentControl()
-        if ust is None:
-            break
-        h = ust.NativeWindowHandle
-        if h and _sinif_adi(h) == "Chrome_WidgetWin_1":
-            return secili, h
-    raise ArkadanOlmaz("bu uygulamaya arkadan yazamıyorum")
+    cizen = _cizen_pencere(kutu)
+    if not cizen:
+        raise ArkadanOlmaz("bu uygulamaya arkadan yazamıyorum")
+    return kutu, cizen
 
 
 class _Arkadan:
-    """Küçültülmüşse görünmeden büyüt, Chromium'a 'etkinsin' de; çıkarken her şeyi geri al.
+    """Pencere küçültülmüş ya da tepsiye inmiş (gizli) ise görünmeden, z sırasının en altında aç;
+    etkinlestir() ile Chromium'a 'etkinsin' de; çıkarken her şeyi eski haline getir.
     Küçültülmüş Chromium penceresi büyütülürken bazen yine de öne geçiyor (2026-12-15, Edge'de
     6 denemenin 3'ünde); öyle olursa kullanıcının penceresi hemen geri verilir (her zaman tutmadı,
-    bu yüzden tam ekrandayken o pencereler hiç büyütülmez)."""
+    bu yüzden tam ekrandayken o pencereler hiç açılmaz)."""
 
-    def __init__(self, ana: int, cizen: int):
-        self.ana, self.cizen = ana, cizen
+    def __init__(self, ana: int):
+        self.ana, self.cizen = ana, None
 
     def _koru(self) -> None:
         on = user32.GetForegroundWindow()
@@ -264,33 +302,40 @@ class _Arkadan:
             pencere.one_getir(pencere.Pencere(self.onceki, _pid(self.onceki), "", "", ""))
 
     def __enter__(self):
+        self.gizliydi = not user32.IsWindowVisible(self.ana)
         self.kucuktu = bool(user32.IsIconic(self.ana))
-        if self.kucuktu and _sinif_adi(self.ana) == "Chrome_WidgetWin_1" and tam_ekran_mi():
-            # Doğrudan Chromium penceresi (Claude, Discord) büyütülürken bazen öne geçiyor;
+        if ((self.kucuktu or self.gizliydi) and _sinif_adi(self.ana) == "Chrome_WidgetWin_1"
+                and tam_ekran_mi()):
+            # Doğrudan Chromium penceresi (Claude, Discord) açılırken bazen öne geçiyor;
             # WhatsApp'ın WinUI penceresi 4 denemede hiç geçmedi. Oyunu riske atma.
-            raise ArkadanOlmaz("pencere küçültülmüş; küçültmeden arkada bırakırsan yazabilirim")
+            raise ArkadanOlmaz("pencere küçültülmüş ya da kapalı; arkada açık bırakırsan yazabilirim")
         self.zaten_onde = onde_mi(self.ana)
         self.onceki = None if self.zaten_onde else user32.GetForegroundWindow()
-        if self.kucuktu:
+        if self.kucuktu or self.gizliydi:
             user32.SetWindowPos(self.ana, HWND_BOTTOM, 0, 0, 0, 0, SWP_ALTA)
             user32.ShowWindow(self.ana, 4)  # SW_SHOWNOACTIVATE
             user32.SetWindowPos(self.ana, HWND_BOTTOM, 0, 0, 0, 0, SWP_ALTA)
             time.sleep(0.05)
             self._koru()
-            time.sleep(0.25)
+            time.sleep(0.25 if self.kucuktu and not self.gizliydi else 0.6)  # gizliyken içerik geç çizilir
             self._koru()
-        if not self.zaten_onde:
-            user32.PostMessageW(self.cizen, WM_ACTIVATE, 1, 0)
-            user32.PostMessageW(self.cizen, WM_SETFOCUS, 0, 0)
         return self
 
-    def __exit__(self, *_):
+    def etkinlestir(self, cizen: int) -> None:
+        if self.cizen == cizen:
+            return
+        self.cizen = cizen
         if not self.zaten_onde:
+            user32.PostMessageW(cizen, WM_ACTIVATE, 1, 0)
+            user32.PostMessageW(cizen, WM_SETFOCUS, 0, 0)
+
+    def __exit__(self, *_):
+        if self.cizen and not self.zaten_onde:
             user32.PostMessageW(self.cizen, WM_ACTIVATE, 0, 0)
             user32.PostMessageW(self.cizen, WM_KILLFOCUS, 0, 0)
-        if self.kucuktu:
+        if self.gizliydi or self.kucuktu:
             time.sleep(0.2)
-            user32.ShowWindow(self.ana, 7)  # SW_SHOWMINNOACTIVE
+            user32.ShowWindow(self.ana, 0 if self.gizliydi else 7)  # SW_HIDE (tepsiye geri) / SW_SHOWMINNOACTIVE
             time.sleep(0.05)
         if self.onceki:
             self._koru()
@@ -308,9 +353,10 @@ def _bekle(kosul, sure: float) -> bool:
 def arkadan_yaz(hwnd: int, metin: str) -> str:
     """Pencere öne gelmeden seçili kutuya yazar, yazıldığını doğrular. Kutunun adını döndürür."""
     metin = " ".join(metin.split())
-    with auto.UIAutomationInitializerInThread(debug=False):
-        kutu, cizen = _secili_kutu(hwnd)
-        with _Arkadan(hwnd, cizen):
+    with _uia():
+        with _Arkadan(hwnd) as arka:  # önce görünür yap: gizli pencerede kutu bulunamaz
+            kutu, cizen = _secili_kutu(hwnd, arka)
+            arka.etkinlestir(cizen)
             for kod in _utf16(metin):
                 user32.PostMessageW(cizen, WM_CHAR, kod, 1)
             yazildi = _bekle(lambda: metin in " ".join(_deger(kutu).split()), 2.0)
@@ -321,12 +367,13 @@ def arkadan_yaz(hwnd: int, metin: str) -> str:
 
 def arkadan_enter(hwnd: int) -> None:
     """Pencere öne gelmeden seçili kutudaki yazıyı gönderir; kutu boşalmazsa hata verir."""
-    with auto.UIAutomationInitializerInThread(debug=False):
-        kutu, cizen = _secili_kutu(hwnd)
-        if not _deger(kutu):
-            raise RuntimeError("kutu boş, gönderecek bir şey yok")
+    with _uia():
         tara = user32.MapVirtualKeyW(VK_RETURN, 0) << 16
-        with _Arkadan(hwnd, cizen):
+        with _Arkadan(hwnd) as arka:
+            kutu, cizen = _secili_kutu(hwnd, arka)
+            if not _deger(kutu):
+                raise RuntimeError("kutu boş, gönderecek bir şey yok")
+            arka.etkinlestir(cizen)
             user32.PostMessageW(cizen, WM_KEYDOWN, VK_RETURN, 1 | tara)
             user32.PostMessageW(cizen, WM_CHAR, 0x0D, 1 | tara)
             user32.PostMessageW(cizen, WM_KEYUP, VK_RETURN, 1 | tara | 0xC0000000)

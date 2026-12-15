@@ -38,7 +38,9 @@ except (AttributeError, OSError):
     pass
 
 WM_CLOSE = 0x0010
-SW_MAXIMIZE, SW_SHOWNOACTIVATE, SW_RESTORE = 3, 4, 9
+SW_MAXIMIZE, SW_SHOWNOACTIVATE, SW_SHOW, SW_MINIMIZE, SW_RESTORE = 3, 4, 5, 6, 9
+GWL_STYLE, WS_DISABLED = -16, 0x08000000
+ANA_PENCERE_STILI = 0x00C00000 | 0x00080000 | 0x00020000  # WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE = 0x0001, 0x0004, 0x0010
 GW_OWNER = 4
 DWMWA_CLOAKED = 14
@@ -110,6 +112,50 @@ def pencereler() -> list[Pencere]:
     return liste
 
 
+def tepsidekiler() -> list[Pencere]:
+    """Penceresi gizli ama programı çalışan ana pencereler: "kapat"ınca tepsiye inen WhatsApp,
+    Discord gibi. Gizli yardımcı pencereler (IME, bildirim simgesi...) başlık çubuğu ve
+    boyutla elenir."""
+    liste: list[Pencere] = []
+    gorunen = {p.pid for p in pencereler()}
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def topla(hwnd, _):
+        if user32.IsWindowVisible(hwnd) or user32.GetWindow(hwnd, GW_OWNER):
+            return True
+        stil = user32.GetWindowLongW(hwnd, GWL_STYLE)
+        # gerçek uygulama penceresi: başlık çubuğu, sistem menüsü ve küçültme düğmesi var, devre dışı değil
+        # (NVIDIA servislerinin gizli pencereleri devre dışı; Steam'in yardımcıları menüsüz)
+        if stil & ANA_PENCERE_STILI != ANA_PENCERE_STILI or stil & WS_DISABLED:
+            return True
+        kutu = wintypes.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(kutu))
+        if kutu.right - kutu.left < 300 or kutu.bottom - kutu.top < 200:
+            return True
+        baslik, sinif = _baslik(hwnd), _sinif(hwnd)
+        if not baslik or sinif in KORUNAN_SINIFLAR:
+            return True
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in gorunen or pid.value == os.getpid():
+            return True
+        program = _program_adi(pid.value)
+        if program not in KORUNAN_PROGRAMLAR and program not in {"explorer", "applicationframehost",
+                                                                "textinputhost", "systemsettings"}:
+            liste.append(Pencere(hwnd, pid.value, program, baslik, sinif))
+        return True
+
+    user32.EnumWindows(topla, 0)
+    tekil: dict[str, Pencere] = {}
+    for p in liste:  # program başına bir tane
+        tekil.setdefault(p.program, p)
+    return list(tekil.values())
+
+
+def kucult(pencere: Pencere) -> None:
+    user32.ShowWindow(pencere.hwnd, SW_MINIMIZE)
+
+
 def beyin_icin_ozet() -> str:
     """Gemini'ye verilecek kısa liste: 'chrome (YouTube - Google Chrome), spotify (Spotify)'"""
     from . import config
@@ -120,9 +166,9 @@ def beyin_icin_ozet() -> str:
 
 # ---- Bulma: önce program adı ("chrome" -> bütün Chrome pencereleri), sonra başlık (o tek pencere) ----
 
-def bul(hedef: str, ara) -> list[Pencere]:
+def bul(hedef: str, ara, hepsi: list[Pencere] | None = None) -> list[Pencere]:
     """ara: eylemler._ara (bulanık eşleştirme). Eşleşen pencereleri döndürür."""
-    hepsi = pencereler()
+    hepsi = pencereler() if hepsi is None else hepsi
     programlar = {p.program: p.program for p in hepsi if p.program != "explorer"}
     if program := ara(hedef, programlar, esik=85):
         return [p for p in hepsi if p.program == program]

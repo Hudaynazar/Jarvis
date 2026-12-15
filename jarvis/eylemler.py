@@ -320,10 +320,14 @@ def saat(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, str]:
 
 # ---- Açık pencereler: kapat, öne getir, monitöre taşı (oyunu öne almadan, arka planda) ----
 
-def _pencere_bul(hedef: str):
+def _pencere_bul(hedef: str, tepsi: bool = False):
+    """tepsi=True: görünen pencere yoksa penceresi gizli ama çalışan programlara da bak."""
     if not hedef.strip():
         return None
-    return pencere.bul(hedef, _ara) or None
+    bulunan = pencere.bul(hedef, _ara)
+    if not bulunan and tepsi:
+        bulunan = pencere.bul(hedef, _ara, pencere.tepsidekiler())
+    return bulunan or None
 
 
 def uygulama_kapat(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
@@ -336,11 +340,23 @@ def uygulama_kapat(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, 
 
 
 def one_getir(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
+    bulunan = _pencere_bul(hedef, tepsi=True)
+    if not bulunan:
+        return False, f"'{hedef}' adında açık bir pencere bulamadım."
+    if not pencere.user32.IsWindowVisible(bulunan[0].hwnd):  # tepsideydi
+        pencere.user32.ShowWindow(bulunan[0].hwnd, pencere.SW_SHOW)
+    pencere.one_getir(bulunan[0])
+    return True, f"{hedef} önde."
+
+
+def kucult(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
+    """Pencereyi görev çubuğuna indirir ("arka plana al"). Programı kapatmaz."""
     bulunan = _pencere_bul(hedef)
     if not bulunan:
         return False, f"'{hedef}' adında açık bir pencere bulamadım."
-    pencere.one_getir(bulunan[0])
-    return True, f"{hedef} önde."
+    for p in bulunan:
+        pencere.kucult(p)
+    return True, f"{hedef} küçültüldü."
 
 
 def monitore_tasi(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
@@ -419,6 +435,7 @@ EYLEMLER = {
     "uygulama_ac": uygulama_ac,
     "uygulama_kapat": uygulama_kapat,
     "one_getir": one_getir,
+    "kucult": kucult,
     "monitore_tasi": monitore_tasi,
     "ses": ses_ayarla,
     "web_ara": web_ara,
