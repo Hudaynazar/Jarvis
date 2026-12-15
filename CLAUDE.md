@@ -45,6 +45,9 @@ Bitirirken kullanıcıya hangi notları güncellediğini söyle.
   Diskteki tek önbellek `onbellek/uygulamalar.json` (uygulama adları).
 - Uyandırma düz "Jarvis" (Vosk). Kullanıcı kulaklık kullanır, oyun oynar (odak çalınmaz).
 - git push yalnızca kullanıcı isteyince. `.env` asla commit edilmez.
+- Depo HERKESE AÇIK: https://github.com/Hudaynazar/Jarvis (`origin`). Push'tan önce gönderilecek
+  commit'lerde sır (API anahtarı, şifre, token) ve kişisel bilgi taraması yap. Commit e-postası
+  GitHub'ın gizli adresi (bu depoda `git config user.email` ayarlı); kişisel e-posta commit'e girmez.
 
 ## Çalıştırma ve test
 
