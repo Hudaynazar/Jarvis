@@ -290,8 +290,14 @@ def zamanlayici_durum(hedef: str = "", konum: str = "", deger: str = "") -> tupl
 
 
 # ---- Claude Code'a iş devretme (kullanıcının Claude Pro kotası, ekstra ücret yok) ----
-# Güvenlik: Claude yalnızca ayrı bir çalışma klasöründe dosya yazabilir; komut (Bash) çalıştıramaz.
-# İzin verilen araçlar dışındaki her şey -p (etkileşimsiz) modunda otomatik reddedilir.
+# Güvenlik: Claude yalnızca ayrı bir çalışma klasöründe dosya yazabilir; komut çalıştıramaz.
+# DİKKAT (2026-12-15'te denendi): --allowedTools tek başına diğer araçları KAPATMAZ; kullanıcının
+# genel ayarları Bash'e izin verdiği için Claude komut çalıştırabildi. Bu yüzden:
+#   --restricted          komut/kod çalıştıran araçlar yok, kullanıcı ayarları ve hook'lar yok sayılır,
+#                         dosya araçları çalışma klasörüyle sınırlı
+#   --tools               yalnızca listedeki yerleşik araçlar var
+#   --strict-mcp-config   MCP sunucuları (bilgisayar kontrolü, tarayıcı...) hiç yüklenmez
+#   --disallowedTools     ek güvence
 
 CLAUDE_ARACLARI = "Read,Glob,Grep,Write,Edit,WebSearch,WebFetch"
 CLAUDE_SURESI = 15 * 60
@@ -323,8 +329,10 @@ def _claude_calistir(gorev: str, klasor: Path) -> None:
     baslangic = time.monotonic()
     try:
         r = subprocess.run(
-            [claude_yolu(), "-p", gorev, "--permission-mode", "acceptEdits",
-             "--allowedTools", CLAUDE_ARACLARI, "--append-system-prompt", CLAUDE_TALIMATI],
+            [claude_yolu(), "-p", gorev, "--restricted", "--strict-mcp-config",
+             "--tools", CLAUDE_ARACLARI, "--allowedTools", CLAUDE_ARACLARI,
+             "--disallowedTools", "Bash,PowerShell", "--permission-mode", "acceptEdits",
+             "--append-system-prompt", CLAUDE_TALIMATI],
             cwd=klasor, capture_output=True, timeout=CLAUDE_SURESI, stdin=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW)
         cikti = r.stdout.decode("utf-8", "replace").strip()
