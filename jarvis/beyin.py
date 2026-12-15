@@ -1,6 +1,7 @@
 """Beyin: sesi/metni Gemini'ye verir, sadece anlamını ve yapılacak işi yazılı plan olarak alır."""
 import json
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime
 
 from google import genai
@@ -14,6 +15,12 @@ from . import config, eylemler
 
 YEDEK_MODELLER = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]
 CEZA_SURESI = 300  # yoğun/kotası dolu model bu kadar saniye atlanır (503 cevabı bile saniyeler sürüyor)
+# Normal bir ses komutu 1,6-2,2 sn sürüyor (2026-12-15 ölçümü) ama Google tarafında tek bir istek
+# arada 30+ sn takılabiliyor. Bu kadar beklenip cevap yoksa aynı soru yedek modele de sorulur,
+# hangisi önce cevaplarsa o kullanılır.
+YEDEK_GECIKME = 3.0
+TOPLAM_SURE = 15.0   # bundan sonra vazgeç ("bağlantıda sorun var")
+ISTEK_SURESI_MS = 20_000  # takılan istekler arka planda en geç bu kadar sürer
 
 
 class Plan(BaseModel):
@@ -91,7 +98,10 @@ class Beyin:
     def __init__(self):
         if not config.GEMINI_API_KEY:
             raise SystemExit("GEMINI_API_KEY yok. .env dosyasına anahtarını yaz (README'ye bak).")
-        self.istemci = genai.Client(api_key=config.GEMINI_API_KEY)
+        self.istemci = genai.Client(api_key=config.GEMINI_API_KEY,
+                                    http_options=types.HttpOptions(timeout=ISTEK_SURESI_MS))
+        self.havuz = ThreadPoolExecutor(max_workers=8, thread_name_prefix="gemini")
+        self.son_model = ""
         self.gecmis: list[str] = []  # son birkaç konuşma, bağlam için
         self.son_duyulan = ""
         self.cezali: dict[str, float] = {}  # model -> ne zamana kadar atlanacak
@@ -134,24 +144,57 @@ class Beyin:
         print(f"🔎 Aday seçimi: {sira} / {len(yollar)}")
         return sira - 1 if 1 <= sira <= len(yollar) else None
 
+    def _tek(self, model: str, icerik: list, ayar: types.GenerateContentConfig, sema: type[BaseModel]):
+        yanit = self.istemci.models.generate_content(model=model, contents=icerik, config=ayar)
+        return yanit.parsed if isinstance(yanit.parsed, sema) else sema(**json.loads(yanit.text))
+
     def _uret(self, icerik: list, ayar: types.GenerateContentConfig, sema: type[BaseModel]):
-        son_hata = None
-        # Model yoğunsa / kota dolduysa / kaldırıldıysa sıradakini dene.
-        # Yakın zamanda hata veren modeller sona alınır: her komutta aynı yavaş 503'ü beklemeyelim.
+        """İlk modele sorar; YEDEK_GECIKME içinde cevap yoksa ya da hata verirse sıradaki modele de
+        sorar. İlk gelen geçerli cevap kullanılır, geç kalanlar arka planda bırakılır."""
         simdi = time.monotonic()
         sira = list(dict.fromkeys([config.GEMINI_MODEL, *YEDEK_MODELLER]))
-        sira.sort(key=lambda m: self.cezali.get(m, 0) > simdi)  # sıralama kararlı: cezasızlar önde
-        for model in sira:
-            try:
-                yanit = self.istemci.models.generate_content(model=model, contents=icerik, config=ayar)
-                return yanit.parsed if isinstance(yanit.parsed, sema) else sema(**json.loads(yanit.text))
-            except genai_errors.APIError as hata:
-                if hata.code not in (404, 429, 500, 503):
-                    raise
-                print(f"({model} kullanılamadı: {hata.code}, {CEZA_SURESI // 60} dk atlanacak, sıradaki deneniyor)")
-                self.cezali[model] = time.monotonic() + CEZA_SURESI
-                son_hata = hata
-        raise son_hata
+        sira.sort(key=lambda m: self.cezali.get(m, 0) > simdi)  # yakın zamanda hata verenler sona
+        siradaki = iter(sira)
+        bekleyen: dict = {}  # future -> model
+
+        def gonder() -> bool:
+            model = next(siradaki, None)
+            if model is None:
+                return False
+            bekleyen[self.havuz.submit(self._tek, model, icerik, ayar, sema)] = model
+            return True
+
+        gonder()
+        bitis = time.monotonic() + TOPLAM_SURE
+        son_hata: Exception | None = None
+        while bekleyen:
+            kalan = bitis - time.monotonic()
+            if kalan <= 0:
+                break
+            bitenler, _ = wait(bekleyen, timeout=min(YEDEK_GECIKME, kalan), return_when=FIRST_COMPLETED)
+            if not bitenler:  # cevap gecikti: yedek modele de sor, ilk geleni al
+                if gonder():
+                    print(f"({' + '.join(bekleyen.values())}: cevap gecikti, yedek model de soruluyor)")
+                continue
+            for f in bitenler:
+                model = bekleyen.pop(f)
+                try:
+                    sonuc = f.result()
+                except genai_errors.APIError as hata:
+                    if hata.code not in (404, 429, 500, 503):
+                        raise
+                    print(f"({model} kullanılamadı: {hata.code}, {CEZA_SURESI // 60} dk atlanacak)")
+                    self.cezali[model] = time.monotonic() + CEZA_SURESI
+                    son_hata = hata
+                    gonder()
+                except Exception as hata:  # zaman aşımı, bağlantı kopması
+                    print(f"({model} hata: {type(hata).__name__})")
+                    son_hata = hata
+                    gonder()
+                else:
+                    self.son_model = model
+                    return sonuc
+        raise son_hata or TimeoutError(f"Gemini {TOPLAM_SURE:.0f} sn içinde cevap vermedi")
 
     def hatirla(self, duyulan: str, cevap: str) -> None:
         self.gecmis += [f"Kullanıcı: {duyulan}", f"Jarvis: {cevap}"]

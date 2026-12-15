@@ -14,6 +14,7 @@ from jarvis import config, eylemler, ses
 from jarvis.beyin import Beyin
 
 KARSILAMA = ["Ne oldu?", "Efendim?"]
+ONAYLAR = ["Tamam.", "Hemen.", "Tamamdır."]  # HIZLI_ONAY: başarılı eylemde anında söylenir
 YAPAMIYORUM = "Bunu henüz yapamıyorum."
 ANLAYAMADIM = "Anlayamadım, tekrar söyler misin?"
 
@@ -42,6 +43,11 @@ def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tu
         # başarılıysa beynin doğal cevabı; saat ya da yedek yol ise ajanın gerçek sonucu
         gercek = not basarili or plan.eylem == "saat" or eylemler.YEDEK_KULLANILDI
         cevap = sonuc if gercek else (plan.cevap or sonuc)
+        if basarili and not gercek and config.HIZLI_ONAY:
+            print(f"💬 {cevap}")
+            beyin.hatirla(plan.duyulan, cevap)  # bağlam için ayrıntılı cevap kalsın
+            sureler["eylem"] = time.perf_counter() - t
+            return random.choice(ONAYLAR), sureler
     sureler["eylem"] = time.perf_counter() - t
     beyin.hatirla(plan.duyulan, cevap)
     return cevap, sureler
@@ -57,6 +63,7 @@ def sureleri_yaz(sureler: dict, baslangic: float) -> None:
 
 
 def yazi_modu(beyin: Beyin) -> None:
+    ses.hazirla(ONAYLAR + [ANLAYAMADIM])
     print("Yazı modu. Çıkmak için boş satır.")
     while metin := input("\nSen: ").strip():
         t = time.perf_counter()
@@ -67,7 +74,7 @@ def yazi_modu(beyin: Beyin) -> None:
 
 def ses_modu(beyin: Beyin) -> None:
     from jarvis.dinleme import Kulak
-    ses.hazirla(KARSILAMA + [ANLAYAMADIM])
+    ses.hazirla(KARSILAMA + ONAYLAR + [ANLAYAMADIM])
     kulak = Kulak()
     kesici = kulak.soz_kesildi_mi if config.SOZ_KESME else None
     print("🎙  Dinliyorum. 'Jarvis' de. (Çıkmak için Ctrl+C)")

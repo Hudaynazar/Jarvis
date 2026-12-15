@@ -19,6 +19,9 @@ SOZ_KESME = os.getenv("SOZ_KESME", "1").strip() not in ("0", "hayir", "false", "
 # Kulaklıkta mikrofon Jarvis'in sesini duymaz: "Ne oldu?" çalarken kayıt başlar, araya
 # girerek konuşabilirsin. Hoparlör kullanıyorsan 0 yap: soru bitince kayıt başlar.
 KULAKLIK = os.getenv("KULAKLIK", "1").strip() not in ("0", "hayir", "false", "")
+# Başarılı eylemlerde bellekteki kısa bir onayı ("Tamam.") anında söyler; ayrıntılı cevap ekrana
+# yazılır. edge-tts'in ilk sesi 1-2,4 sn sürdüğü için bu cevabı o kadar hızlandırır. 0: her şeyi söyle.
+HIZLI_ONAY = os.getenv("HIZLI_ONAY", "1").strip() not in ("0", "hayir", "false", "")
 
 ORNEKLEME = 16000          # Vosk ve Silero VAD 16 kHz bekler
 PARCA = 1280               # 80 ms'lik parçalar
