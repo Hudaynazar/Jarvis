@@ -1,6 +1,7 @@
 sounddevice
 numpy
 vosk
+onnxruntime
 google-genai
 edge-tts
 miniaudio

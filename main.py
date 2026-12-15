@@ -2,62 +2,119 @@
 
   python main.py          -> "Jarvis" ile sesli mod
   python main.py --yazi   -> klavyeden yazarak test (mikrofon gerekmez)
+
+Konuşmalar yalnızca ekrana yazılır; ses kayıtları ve cevaplar diske kaydedilmez.
 """
 import random
 import sys
+import time
 
 from jarvis import config, eylemler, ses
 from jarvis.beyin import Beyin
 
 KARSILAMA = ["Ne oldu?", "Efendim?"]
+YAPAMIYORUM = "Bunu henüz yapamıyorum."
+ANLAYAMADIM = "Anlayamadım, tekrar söyler misin?"
 
 
-def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> str:
+def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tuple[str, dict]:
+    """Komutu anlar ve uygular. (söylenecek cevap, aşama süreleri) döndürür."""
+    sureler = {}
+    t = time.perf_counter()
     try:
         plan = beyin.dusun(wav=wav, metin=metin)
     except Exception as hata:
         print(f"(beyin hatası: {hata})")
-        return "Şu an düşünemiyorum, bağlantıda bir sorun var."
+        return "Şu an düşünemiyorum, bağlantıda bir sorun var.", sureler
+    sureler["beyin"] = time.perf_counter() - t
     print(f"📝 Plan: {plan.model_dump()}")
-    sonuc = eylemler.uygula(plan.eylem, plan.hedef, plan.konum, plan.deger)
-    if sonuc is None:            # sohbet: beynin cevabı
+
+    t = time.perf_counter()
+    if plan.eylem == "sohbet":
         cevap = plan.cevap
-    elif sonuc[0]:               # başarılı: beynin doğal cevabı; saat ya da yedek yol ise gerçek sonuç
-        gercek = plan.eylem == "saat" or eylemler.YEDEK_KULLANILDI
-        cevap = sonuc[1] if gercek else (plan.cevap or sonuc[1])
-    else:                        # başarısız: neden başarısız olduğunu söyle
-        cevap = sonuc[1]
+    elif plan.eylem not in eylemler.EYLEMLER:
+        # Şema buna izin vermez ama yine de: yapılmayan bir işe "yaptım" deme
+        print(f"(bilinmeyen eylem: {plan.eylem})")
+        cevap = YAPAMIYORUM
+    else:
+        basarili, sonuc = eylemler.uygula(plan.eylem, plan.hedef, plan.konum, plan.deger)
+        # başarılıysa beynin doğal cevabı; saat ya da yedek yol ise ajanın gerçek sonucu
+        gercek = not basarili or plan.eylem == "saat" or eylemler.YEDEK_KULLANILDI
+        cevap = sonuc if gercek else (plan.cevap or sonuc)
+    sureler["eylem"] = time.perf_counter() - t
     beyin.hatirla(plan.duyulan, cevap)
-    return cevap
+    return cevap, sureler
+
+
+def sureleri_yaz(sureler: dict, baslangic: float) -> None:
+    if ses.son_ilk_ses is not None:
+        sureler["ilk ses"] = ses.son_ilk_ses
+    # toplam: komutun bitişinden Jarvis'in ilk sesini duyana kadar (konuşmanın uzunluğu hariç)
+    bitis = ses.son_ilk_ses_ani or time.perf_counter()
+    parcalar = " · ".join(f"{ad} {sn:.2f}s" for ad, sn in sureler.items())
+    print(f"⏱  {parcalar} · cevaba kadar {bitis - baslangic:.2f}s")
 
 
 def yazi_modu(beyin: Beyin) -> None:
     print("Yazı modu. Çıkmak için boş satır.")
     while metin := input("\nSen: ").strip():
-        ses.konus(isle(beyin, metin=metin))
+        t = time.perf_counter()
+        cevap, sureler = isle(beyin, metin=metin)
+        ses.konus(cevap)
+        sureleri_yaz(sureler, t)
 
 
 def ses_modu(beyin: Beyin) -> None:
     from jarvis.dinleme import Kulak
-    ses.hazirla(KARSILAMA + ["Anlayamadım, tekrar söyler misin?"])
+    ses.hazirla(KARSILAMA + [ANLAYAMADIM])
     kulak = Kulak()
+    kesici = kulak.soz_kesildi_mi if config.SOZ_KESME else None
     print("🎙  Dinliyorum. 'Jarvis' de. (Çıkmak için Ctrl+C)")
     while True:
-        wav = kulak.uyanmayi_bekle()
-        print("✨ Uyandım")
-        if wav is None:  # sadece "Jarvis" dendi -> sor ve dinle
-            ses.konus(random.choice(KARSILAMA))
-            kulak.temizle()
-            wav = kulak.komutu_kaydet()
-        sure = (len(wav) - 44) / 32000 if wav else 0
-        if wav is None or sure < 0.4:
-            print(f"(komut gelmedi, kayıt {sure:.1f} sn)")
-            kulak.temizle()
-            continue
-        print(f"🎤 Komut kaydı: {sure:.1f} sn (onbellek/son_komut.wav)")
-        (config.ONBELLEK / "son_komut.wav").write_bytes(wav)
-        ses.konus(isle(beyin, wav=wav))
+        try:
+            wav = kulak.uyanmayi_bekle()
+            print("✨ Uyandım")
+            if wav is None:  # sadece "Jarvis" dendi -> sor ve dinle
+                ses.konus(random.choice(KARSILAMA))
+                kulak.temizle()
+                wav = kulak.komutu_kaydet()
+            sure = (len(wav) - 44) / 32000 if wav else 0
+            if wav is None or sure < 0.4:
+                print(f"(komut gelmedi, kayıt {sure:.1f} sn)")
+                kulak.temizle()
+                continue
+            print(f"🎤 Komut kaydı: {sure:.1f} sn")
+            baslangic = time.perf_counter()
+            cevap, sureler = isle(beyin, wav=wav)
+            kulak.temizle()  # düşünürken biriken sesi at; konuşurken dinlemeye temiz başla
+            kesildi = ses.konus(cevap, kesici=kesici)
+            sureleri_yaz(sureler, baslangic)
+            if not kesildi:
+                kulak.temizle()
+            # kesildiyse: yakalanan "Jarvis" kulak.bekleyen'de, bir sonraki tur oradan devam eder
+        except KeyboardInterrupt:
+            raise
+        except Exception as hata:
+            print(f"(hata: {type(hata).__name__}: {hata}; devam ediyorum)")
+            kulak = _kulagi_toparla(kulak)
+            kesici = kulak.soz_kesildi_mi if config.SOZ_KESME else None
+
+
+def _kulagi_toparla(kulak):
+    """Mikrofon akışı koptuysa (kulaklık çıkarıldı vb.) yeniden bağlanmayı dener."""
+    from jarvis.dinleme import Kulak
+    if kulak.calisiyor_mu():
         kulak.temizle()
+        return kulak
+    kulak.kapat()
+    while True:
+        time.sleep(3)
+        try:
+            yeni = Kulak()
+            print("🎙  Mikrofon yeniden bağlandı.")
+            return yeni
+        except Exception as hata:
+            print(f"(mikrofon bekleniyor: {hata})")
 
 
 if __name__ == "__main__":

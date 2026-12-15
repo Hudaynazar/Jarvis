@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 import urllib.parse
 import webbrowser
 import winreg
@@ -148,8 +149,10 @@ def uygulama_bul(ad: str) -> tuple[str, str] | None:
 # Yerel eşleşme net değilse yalnızca birkaç aday (tam yollarıyla) Gemini'ye sorulur.
 
 _KLASORLER: dict[str, list[Path]] = {}  # sade ad -> o adı taşıyan TÜM klasörler (aynı adlılar ezilmez)
-_GORULEN: set[Path] = set()
 _hazir = threading.Event()
+_tarama_kilidi = threading.Lock()
+_son_tarama = 0.0
+YENILEME_ARALIGI = 5.0  # bulunamayan klasör için en fazla 5 sn'de bir yeniden tara
 
 NET_ESIK = 90      # bu puanın üstünde tek aday varsa doğrudan aç
 FARK = 8           # ...ve ikinci adaydan en az bu kadar öndeyse
@@ -161,27 +164,34 @@ ADAY_SAYISI = 8    # Gemini'ye en fazla bu kadar yol gider
 SECICI = None
 
 
-def _tara(kok: Path, derinlik: int) -> None:
+def _tara(kok: Path, derinlik: int, tablo: dict[str, list[Path]], gorulen: set[Path]) -> None:
     if derinlik < 0:
         return
     try:
         for p in kok.iterdir():
             if p.is_dir() and not p.name.startswith((".", "$")) and p.name.lower() not in ATLA:
-                if p not in _GORULEN:  # Masaüstü hem kendi başına hem ev klasörü içinde taranıyor
-                    _GORULEN.add(p)
-                    _KLASORLER.setdefault(_sade(p.name), []).append(p)
-                _tara(p, derinlik - 1)
+                if p not in gorulen:  # Masaüstü hem kendi başına hem ev klasörü içinde taranıyor
+                    gorulen.add(p)
+                    tablo.setdefault(_sade(p.name), []).append(p)
+                _tara(p, derinlik - 1, tablo, gorulen)
     except (PermissionError, OSError):
         pass
 
 
 def _klasorleri_indeksle() -> None:
-    for k in ("masaüstü", "belgeler", "indirilenler"):  # önce en olası yerler
-        _tara(KONUMLAR[k], 3)
-    _tara(EV, 3)
-    for harf in "DEFGHIJ":  # diğer diskler
-        if Path(f"{harf}:\\").exists():
-            _tara(Path(f"{harf}:\\"), 2)
+    """Dizini baştan çıkarır ve tek seferde değiştirir (okuyan taraf yarım liste görmez)."""
+    global _KLASORLER, _son_tarama
+    with _tarama_kilidi:
+        tablo: dict[str, list[Path]] = {}
+        gorulen: set[Path] = set()
+        for k in ("masaüstü", "belgeler", "indirilenler"):  # önce en olası yerler
+            _tara(KONUMLAR[k], 3, tablo, gorulen)
+        _tara(EV, 3, tablo, gorulen)
+        for harf in "DEFGHIJ":  # diğer diskler
+            if Path(f"{harf}:\\").exists():
+                _tara(Path(f"{harf}:\\"), 2, tablo, gorulen)
+        _KLASORLER = tablo
+        _son_tarama = time.monotonic()
     _hazir.set()
 
 
@@ -211,6 +221,17 @@ def klasor_bul(ad: str, konum: str = "") -> Path | None:
     if ad.lower() in KONUMLAR:  # "masaüstünü aç", "indirilenleri aç"
         return KONUMLAR[ad.lower()]
     _hazir.wait(timeout=10)
+    if bulunan := _klasor_eslestir(ad, konum):
+        return bulunan
+    # Bulunamadı: Jarvis açıldıktan sonra oluşturulmuş olabilir. Dizini yenile, bir kez daha dene.
+    if time.monotonic() - _son_tarama >= YENILEME_ARALIGI:
+        print("(klasör bulunamadı, liste yenileniyor)")
+        _klasorleri_indeksle()
+        return _klasor_eslestir(ad, konum)
+    return None
+
+
+def _klasor_eslestir(ad: str, konum: str) -> Path | None:
     adaylar = klasor_adaylari(ad, konum) or klasor_adaylari(ad)  # konumda yoksa her yerde ara
     if not adaylar:
         return None

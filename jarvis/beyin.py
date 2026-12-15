@@ -5,6 +5,8 @@ from datetime import datetime
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
+from typing import Literal
+
 from pydantic import BaseModel
 
 from . import config, eylemler
@@ -14,7 +16,8 @@ YEDEK_MODELLER = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-
 
 class Plan(BaseModel):
     duyulan: str   # kullanıcının söylediği (yazıya dökülmüş hali)
-    eylem: str     # klasor_ac | uygulama_ac | uygulama_kapat | one_getir | monitore_tasi | ses | web_ara | youtube_ac | saat | sohbet
+    # Gemini yalnızca bu listeden seçebilir (şemada enum); ajanın bilmediği bir iş uyduramaz
+    eylem: Literal[tuple([*eylemler.EYLEMLER, "sohbet"])]
     hedef: str     # klasör adı, uygulama adı, arama sorgusu... yoksa boş
     konum: str     # masaüstü | belgeler | indirilenler | resimler | müzik | videolar | boş
     deger: str     # ses: artır | azalt | kapat | 0-100; monitore_tasi: monitör numarası; yoksa boş
