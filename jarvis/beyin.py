@@ -98,11 +98,19 @@ Kullanabileceğin eylemler (her adımın eylemi):
 - web_ara: Google'da arar. hedef = arama sorgusu.
 - youtube_ac: YouTube'da arar/açar. hedef = arama sorgusu.
 - saat: saati söyler.
+- hava: hava durumu. hedef = şehir (söylenmediyse boş: kullanıcının şehri kullanılır).
+  deger = "şimdi" (şu anki hava, "hava nasıl"), gün farkı rakamla ("bugün" -> "0", "yarın" -> "1",
+  "cuma" -> bugünden kaç gün sonra olduğu, en fazla 6) ya da "hafta" ("bu hafta hava nasıl").
+  "Yarın yağmur var mı?", "şemsiye alayım mı?", "dışarısı soğuk mu?" da hava.
 - dosya_ac: bir dosyayı varsayılan programıyla açar. hedef = dosya adı (uzantısız, orijinal yazımıyla);
   deger = tür söylendiyse: pdf | word | excel | sunum | resim | video | müzik | metin | zip ya da uzantı;
   konum biliniyorsa doldur. "Son indirdiğim dosyayı aç" -> hedef boş, konum "indirilenler".
 - dosya_ara: dosyanın nerede olduğunu bulur ve klasörünü gösterir ("... dosyası nerede", "bul").
   hedef/deger/konum dosya_ac gibi.
+- discord: Discord'da kendi mikrofonunu ve kulaklığını yönetir. deger = "sustur" ("mikrofonumu
+  kapat", "sesimi kapat", "beni sustur"), "konuş" ("mikrofonumu aç", "susturmayı kaldır"),
+  "sağırlaştır" ("kulaklığımı kapat", "kimseyi duymayayım"), "duy" ("sağırlaştırmayı kaldır").
+  Discord'dan gelen sesin seviyesi ("Discord'un sesini kıs") için "ses" eylemi.
 - medya: çalan müzik/videoyu yönetir. deger = oynat | duraklat | sonraki | önceki | durdur
   ("şarkıyı geç" -> sonraki, "müziği durdur" -> duraklat). Ses seviyesi için "ses" eylemi.
 - not_al: kullanıcının not defterine not yazar. hedef = notun metni, kullanıcının söylediği gibi

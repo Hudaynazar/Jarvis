@@ -31,6 +31,8 @@ PENCERE_BASLIKLARI = os.getenv("PENCERE_BASLIKLARI", "1").strip() not in ("0", "
 TEPSI = os.getenv("TEPSI", "1").strip() not in ("0", "hayir", "false", "")
 
 # "Jarvis, not al": Obsidian kasası (boşsa Obsidian ayarlarından "Developer Brain" bulunur) ve dosya
+# Hava durumu için varsayılan şehir (söylenmezse). Yalnızca şehir adı Open-Meteo'ya gider.
+SEHIR = os.getenv("SEHIR", "").strip()
 OBSIDIAN_KASA = os.getenv("OBSIDIAN_KASA", "").strip()
 NOT_DOSYASI = os.getenv("NOT_DOSYASI", "Inbox/Jarvis notlari.md").strip()
 # Claude Code'a devredilen işler: claude.exe yolu (boşsa bulunur) ve çalışma klasörü

@@ -157,6 +157,7 @@ def ses_modu(beyin: Beyin) -> None:
     ses.hazirla(KARSILAMA + ONAYLAR + [ANLAYAMADIM])
     yerel.yukle()
     kulak = simdiki["kulak"] = Kulak()
+    yerel.ingilizce_model_ver(kulak.vosk)  # uygulama adlarını duymak için ("Spotify'ı aç")
     kesici = kulak.soz_kesildi_mi if config.SOZ_KESME else None
     print("🎙  Dinliyorum. 'Jarvis' de. (Çıkmak için Ctrl+C" + (" ya da tepsi simgesi > Çıkış)" if tepsi else ")"))
     while True:

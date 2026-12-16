@@ -5,8 +5,10 @@ burada ~0,3 sn'de çözülür. Model ekran kartı kullanmaz (oyunu etkilemez), ~
 
 Sınırlar (2026-12-15 ölçümü, sentetik Türkçe sesle):
 - Türkçe kelimeleri çok iyi duyuyor; İngilizce uygulama adlarını duyamıyor ("Discord'u aç" ->
-  "biz koyduğu ağaç", "Spotify" -> "sportif"). Bu yüzden uygulama adı gereken komutlar Gemini'de
-  kalır; yalnızca doğru duyduğu "WhatsApp" istisna.
+  "biz koyduğu ağaç", "Spotify" -> "sportif"). Bu yüzden uygulama adları, "Jarvis" için zaten açık
+  olan İngilizce modelle yalnızca bilgisayardaki uygulama adlarını dinleyerek (gramer) duyulur;
+  fiil ("aç", "kapat", "küçült") Türkçe modelden, adın bittiği andan sonraki kelimelerden alınır
+  (2026-12-17). Türkçe sözlükte olan adlar (WhatsApp, Not Defteri, Hesap Makinesi) Türkçe modelle.
 - Kurallar cümlenin TAMAMINA uymalı; fazladan bir şey varsa ("sesi kıs ve Discord'u aç") ya da
   Vosk bir kelimeden emin değilse None döner ve komut her zamanki gibi Gemini'ye gider.
 - WhatsApp'a yazılacak mesajda her kelimeden çok emin olmalı (yanlış yazı birine gitmesin); "diye",
@@ -21,6 +23,7 @@ from .beyin import Adim, Plan
 
 _model = None
 _hazir = threading.Event()
+_en_model = None  # dinleme.Kulak'ın "Jarvis" için yüklediği İngilizce model (ingilizce_model_ver)
 
 GUVEN = 0.60         # komut kelimeleri için en düşük güven (kalıp cümlenin tamamına uymak zorunda)
 _ONEMSIZ = {"ya", "yi", "yap", "al", "ali"}  # Vosk'un sık kırptığı/emin olamadığı son ekler
@@ -47,14 +50,24 @@ def yukle() -> None:
     threading.Thread(target=calis, daemon=True).start()
 
 
-def _duy(wav: bytes) -> tuple[str, list[tuple[str, float]]]:
+def ingilizce_model_ver(model) -> None:
+    global _en_model
+    _en_model = model
+
+
+def _tani(model, wav: bytes, gramer: str | None = None) -> list[tuple[str, float, float, float]]:
+    """(kelime, güven, başlangıç sn, bitiş sn) listesi."""
     import vosk
-    tanima = vosk.KaldiRecognizer(_model, 16000)
+    tanima = vosk.KaldiRecognizer(model, 16000, gramer) if gramer else vosk.KaldiRecognizer(model, 16000)
     tanima.SetWords(True)
     tanima.AcceptWaveform(wav[44:])  # WAV başlığını atla: 16 kHz, 16 bit, tek kanal
     sonuc = json.loads(tanima.FinalResult())
-    kelimeler = [(k["word"], k.get("conf", 0.0)) for k in sonuc.get("result", [])]
-    return sonuc.get("text", "").strip(), kelimeler
+    return [(k["word"], k.get("conf", 0.0), k["start"], k["end"]) for k in sonuc.get("result", [])]
+
+
+def _duy(wav: bytes) -> tuple[str, list[tuple[str, float]], list[tuple[str, float, float, float]]]:
+    zamanli = _tani(_model, wav)
+    return " ".join(k for k, *_ in zamanli), [(k, g) for k, g, *_ in zamanli], zamanli
 
 
 # ---- Sayılar ("otuz beş" -> 35) ----
@@ -99,6 +112,11 @@ KURALLAR: list[tuple[str, object]] = [
      lambda m: [_adim("medya", deger="sonraki")]),
     (r"(?:önceki şarkı(?:ya (?:geç|dön))?|önceki şarkıyı aç)", lambda m: [_adim("medya", deger="önceki")]),
     (r"saat kaç", lambda m: [_adim("saat")]),
+    (r"(?:bugün |şu an )?(?:hava|havalar) (?:nasıl|durumu(?: nasıl)?)|hava durumu(?: nasıl)?",
+     lambda m: [_adim("hava", deger="şimdi")]),
+    (r"yarın (?:hava|havalar) (?:nasıl|nasıl olacak|durumu(?: nasıl)?)|yarın yağmur (?:var mı|yağacak mı)|yarın kar (?:var mı|yağacak mı)",
+     lambda m: [_adim("hava", deger="1")]),
+    (r"bu hafta (?:hava|havalar) (?:nasıl|nasıl olacak)", lambda m: [_adim("hava", deger="hafta")]),
     (_WA + r"(?:'?[ıi])? (?:arka plana|arkaya|aşağı)(?: (?:al|ali))?|" + _WA + r"(?:'?[ıi])? küçült",
      lambda m: [_adim("kucult", hedef="whatsapp")]),
 ]
@@ -130,6 +148,120 @@ def _whatsapp_yaz(metin: str, kelimeler: list[tuple[str, float]]) -> list[Adim] 
     return adimlar
 
 
+# ---- Uygulama adı + fiil: "Spotify'ı aç", "Discord'u kapat", "Chrome'u öne getir" ----
+
+_FIILLER = [  # (Türkçe modelin adın ardından duyduğu kısım, eylem, deger)
+    (r"(?:aç|ağaç|saç|yaç|ç|başlat)", "uygulama_ac", ""),
+    (r"kapat", "uygulama_kapat", ""),
+    (r"(?:küçült|küçüldü|küçük|arka plana(?: al| ali)?|arkaya al|aşağı al|gizle)", "kucult", ""),
+    (r"(?:öne getir|öne getirir|göster)", "one_getir", ""),
+    (r"(?:\S+ )?sesini (?:kıs|azalt|düşür)", "ses", "azalt"),
+    (r"(?:\S+ )?sesini (?:aç|artır|yükselt)", "ses", "artır"),
+    (r"(?:\S+ )?sesini (?:kapat|sustur)", "ses", "kapat"),
+    (r"(?:\S+ )?sesini yüzde " + _SAYI + _YAP, "ses", None),  # None: sayı
+]
+UYGULAMA_GUVEN = 0.85   # adın kelimelerini duyma güveni (İngilizce gramerde çoğunlukla 1.00)
+KAPAT_GUVEN = 0.80      # "kapat" fiili için (pencere kapatılır)
+_TR_DISI = {"saat", "çalıştır", "hava durumu"}  # "saat kaç", hava sorusu ile karışmasın
+_MARKA = ("google ", "microsoft ", "nvidia ", "windows ")
+_gramer_onbellek: tuple = (None, "", {}, None)
+
+
+def _sade_ad(ad: str) -> str:
+    ad = re.sub(r"\(.*?\)|[®™]", " ", ad.lower()).replace("-", " ")
+    return " ".join(k for k in ad.split() if not any(c.isdigit() for c in k))
+
+
+def _gramer() -> tuple[str, dict[str, str], tuple | None]:
+    """İngilizce gramer (yalnızca sözlüğünde olan adlar), ad -> hedef eşlemesi, Türkçe adlar deseni."""
+    global _gramer_onbellek
+    from . import eylemler
+    adlar = eylemler.UYGULAMA_ADLARI
+    if _gramer_onbellek[0] is adlar:
+        return _gramer_onbellek[1:]
+    esle: dict[str, str] = {}
+    tr_adlar = []
+    for ad in adlar:
+        sade = _sade_ad(ad)
+        if not sade:
+            continue
+        if _en_model is not None and all(_en_model.vosk_model_find_word(k) >= 0 for k in sade.split()):
+            esle.setdefault(sade, sade)
+            for marka in _MARKA:  # "google chrome" -> "chrome" da
+                if sade.startswith(marka) and len(sade) > len(marka):
+                    esle.setdefault(sade[len(marka):], sade[len(marka):])
+        if (ad not in _TR_DISI and _model is not None
+                and all(_model.vosk_model_find_word(k) >= 0 for k in sade.split())):
+            tr_adlar.append(sade)
+    # Türkçe adın son kelimesi ek alır: "not defterini", "hesap makinesini", "whatsapp'ı"
+    parcalar = []
+    for ad in sorted(tr_adlar, key=len, reverse=True):
+        *bas, son = ad.split()
+        kok = son[:-1] if len(son) > 4 and son[-1] in "aeıioöuü" else son
+        parcalar.append((re.compile(" ".join(map(re.escape, bas + [kok])) + r"[\w']*"), ad))
+    tr_desen = (re.compile("(?P<ad>" + "|".join(d.pattern for d, _ in parcalar) + ") (?P<fiil>.+)"), parcalar) \
+        if parcalar else None
+    gramer = json.dumps(sorted(esle) + ["[unk]"], ensure_ascii=False)
+    _gramer_onbellek = (adlar, gramer, esle, tr_desen)
+    return gramer, esle, tr_desen
+
+
+def _fiil_adimi(hedef: str, fiil: str, guven: float) -> list[Adim] | None:
+    from . import eylemler
+    for desen, eylem, deger in _FIILLER:
+        if not (m := re.fullmatch(desen, fiil)):
+            continue
+        if eylem == "uygulama_kapat" and guven < KAPAT_GUVEN:
+            return None
+        if eylem == "uygulama_ac":
+            if not eylemler.uygulama_bul(hedef):
+                return None
+        elif eylem in ("uygulama_kapat", "kucult", "one_getir"):
+            # pencere yerelde bulunamazsa Gemini pencere listesine bakarak daha iyi seçer
+            if not eylemler._pencere_bul(hedef, tepsi=eylem == "one_getir"):
+                return None
+        if deger is None:
+            deger = str(min(100, _sayi(m["sayi"])))
+        return [_adim(eylem, hedef=hedef, deger=deger)]
+    return None
+
+
+def _uygulama_komutu(wav: bytes, metin: str, zamanli) -> list[Adim] | None:
+    gramer, esle, tr_desen = _gramer()
+    # 1) Türkçe sözlükteki adlar: Türkçe model zaten doğru duyuyor
+    if tr_desen and (m := tr_desen[0].fullmatch(metin)):
+        n = len(m["ad"].split())
+        ad_guven = min(g for _, g, *_ in zamanli[:n])
+        fiil_guven = min(g for _, g, *_ in zamanli[n:])
+        hedef = next(ad for desen, ad in tr_desen[1] if desen.fullmatch(m["ad"]))
+        # Fiil Türkçe modelde sık düşük güvenle çıkıyor ("ağaç" 0.4); kalıba tam uyması yeterli
+        if ad_guven >= GUVEN and (adim := _fiil_adimi(hedef, m["fiil"], fiil_guven)):
+            return adim
+    # 2) İngilizce adlar: yalnızca uygulama adlarını dinleyen İngilizce gramerle
+    if _en_model is None or len(esle) == 0:
+        return None
+    en = _tani(_en_model, wav, gramer)
+    if not en or en[0][0] == "[unk]":
+        return None  # komut bir uygulama adıyla başlamıyor
+    ad_kelimeleri = []
+    for k, g, bas, son in en:  # baştaki ardışık kelimelerden en uzun uygulama adı
+        if k == "[unk]":
+            break
+        ad_kelimeleri.append((k, g, bas, son))
+    while ad_kelimeleri and " ".join(k for k, *_ in ad_kelimeleri) not in esle:
+        ad_kelimeleri.pop()
+    if not ad_kelimeleri or min(g for _, g, *_ in ad_kelimeleri) < UYGULAMA_GUVEN:
+        return None
+    ad_bas, ad_son = ad_kelimeleri[0][2], ad_kelimeleri[-1][3]
+    if any((b + s) / 2 < ad_bas for _, _, b, s in zamanli):
+        return None  # addan önce bir şey söylenmiş ("sesi kıs ve Discord'u aç")
+    kuyruk = [(k, g) for k, g, b, s in zamanli if (b + s) / 2 > ad_son]
+    if not kuyruk:
+        return None
+    hedef = esle[" ".join(k for k, *_ in ad_kelimeleri)]
+    return _fiil_adimi(hedef, " ".join(k for k, _ in kuyruk), min(g for _, g in kuyruk))
+
+
 def _kural(metin: str) -> list[Adim] | None:
     for desen, uret in KURALLAR:
         if m := re.fullmatch(desen, metin):
@@ -145,7 +277,7 @@ def anla(wav: bytes) -> Plan | None:
         print("(yerel model hazır değil, Gemini'ye soruyorum)")
         return None
     try:
-        metin, kelimeler = _duy(wav)
+        metin, kelimeler, zamanli = _duy(wav)
     except Exception as hata:
         gunluk.hata("yerel duyma", hata)
         return None
@@ -158,6 +290,11 @@ def anla(wav: bytes) -> Plan | None:
             adimlar = None  # emin değil: aşağıda ekrana yazılıp Gemini'ye gider
         else:
             adimlar = _gonder_kurali(metin, kelimeler) or _kural(metin)
+    if not adimlar:
+        try:
+            adimlar = _uygulama_komutu(wav, metin, zamanli)
+        except Exception as hata:
+            gunluk.hata("yerel uygulama", hata)
     if not adimlar:
         # Yalnızca ekrana (diske yazılmaz): gerçek mikrofonda neden yerelde çözülmediği görülsün
         en_dusuk = min(g for _, g in kelimeler)

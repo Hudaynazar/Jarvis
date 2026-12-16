@@ -450,6 +450,7 @@ BILGI_VEREN = {"saat"}
 # Ek yetenekler ayrı dosyada; yüklenince kendini EYLEMLER ve BILGI_VEREN'e ekler.
 # (Döngüsel içe aktarma bilerek en sonda: hangi modül önce yüklenirse yüklensin çalışır.)
 from . import yetenekler  # noqa: E402,F401
+from . import ekler  # noqa: E402,F401
 
 
 def uygula(eylem: str, hedef: str, konum: str, deger: str = "") -> tuple[bool, str] | None:

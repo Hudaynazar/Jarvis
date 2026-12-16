@@ -66,6 +66,13 @@ Model bulunamadı hatası alırsan `.venv\Scripts\python modeller.py` ile listey
     "WhatsApp'a ... yaz (ve gönder)". Vosk Türkçe modeli (`vosk-model-tr`, ~37 MB indirme, ~90 MB bellek) duyar;
     cümle kalıba tam uymazsa ya da emin değilse komut Gemini'ye gider. Uygulama adlarını (Discord, Spotify...)
     iyi duymadığı için onlar Gemini'de. Kapatmak için `.env`: `YEREL_KOMUT=0`.
+  - Uygulama adları da internetsiz: "Spotify'ı aç", "Discord'u kapat", "Chrome'u öne getir",
+    "Discord'un sesini kıs". Ad, "Jarvis" için açık olan İngilizce Vosk modeliyle yalnızca bilgisayardaki
+    uygulama adları dinlenerek duyulur; fiil Türkçe modelden alınır.
+  - Hava durumu: "hava nasıl", "yarın yağmur var mı", "İzmir'de bu hafta hava". Open-Meteo (ücretsiz,
+    anahtarsız; yalnızca şehir adı gider). Varsayılan şehir `.env`: `SEHIR=İstanbul`.
+  - Discord: "mikrofonumu kapat/aç", "sağırlaştır". Discord'un kendi düğmelerine arkadan basılır
+    (kısayol tanımlamak gerekmez; Discord tepsideyken de, oyun açıkken de öne gelmez).
   - Google/YouTube araması, saat, sohbet.
 - Tepsi simgesi (sağ altta): mavi dinliyor, yeşil seni kaydediyor, sarı düşünüyor, mor konuşuyor, gri duraklatıldı.
   Sağ tık: Duraklat/Sürdür, Windows açılışında başlat, Çıkış.
