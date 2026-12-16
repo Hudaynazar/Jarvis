@@ -93,8 +93,8 @@ KURALLAR: list[tuple[str, object]] = [
     (r"(?:sesi (?:kapat|sustur)|sessize al)", lambda m: [_adim("ses", deger="kapat")]),
     (r"(?:sesi|ses) yüzde " + _SAYI + _YAP,
      lambda m: [_adim("ses", deger=str(min(100, _sayi(m["sayi"]))))]),
-    (r"(?:müziği|şarkıyı|videoyu)? ?(?:durdur|duraklat)", lambda m: [_adim("medya", deger="duraklat")]),
-    (r"(?:müziği|şarkıyı|videoyu) (?:başlat|oynat|devam ettir|aç)", lambda m: [_adim("medya", deger="oynat")]),
+    (r"(?:(?:müziği|müzik|şarkıyı|videoyu) )?(?:durdur|duraklat)", lambda m: [_adim("medya", deger="duraklat")]),
+    (r"(?:müziği|müzik|şarkıyı|şarkı|videoyu) (?:başlat|oynat|devam ettir|aç)", lambda m: [_adim("medya", deger="oynat")]),
     (r"(?:sonraki şarkı(?:ya geç)?|sonraki şark[ıi](?:yı|ye|ya) geç|şarkıyı geç|sonraki şarkıyı aç)",
      lambda m: [_adim("medya", deger="sonraki")]),
     (r"(?:önceki şarkı(?:ya (?:geç|dön))?|önceki şarkıyı aç)", lambda m: [_adim("medya", deger="önceki")]),
@@ -135,6 +135,7 @@ def anla(wav: bytes) -> Plan | None:
     if not config.YEREL_KOMUT or not wav:
         return None
     if not _hazir.wait(timeout=0.5) or _model is None:
+        print("(yerel model hazır değil, Gemini'ye soruyorum)")
         return None
     try:
         metin, kelimeler = _duy(wav)
@@ -155,5 +156,8 @@ def anla(wav: bytes) -> Plan | None:
                     adimlar = uret(m)
                     break
     if not adimlar:
+        # Yalnızca ekrana (diske yazılmaz): gerçek mikrofonda neden yerelde çözülmediği görülsün
+        en_dusuk = min(g for _, g in kelimeler)
+        print(f"(yerel: {metin!r} duydum, en düşük güven {en_dusuk:.2f}; Gemini'ye soruyorum)")
         return None
     return Plan(duyulan=metin, adimlar=adimlar, cevap="")

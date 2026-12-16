@@ -346,7 +346,7 @@ def one_getir(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
     if not pencere.user32.IsWindowVisible(bulunan[0].hwnd):  # tepsideydi
         pencere.user32.ShowWindow(bulunan[0].hwnd, pencere.SW_SHOW)
     pencere.one_getir(bulunan[0])
-    return True, f"{hedef} önde."
+    return True, f"{hedef.split('.')[0]} önde."  # "whatsapp.root" -> "whatsapp"
 
 
 def kucult(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
@@ -356,7 +356,7 @@ def kucult(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
         return False, f"'{hedef}' adında açık bir pencere bulamadım."
     for p in bulunan:
         pencere.kucult(p)
-    return True, f"{hedef} küçültüldü."
+    return True, f"{hedef.split('.')[0]} küçültüldü."
 
 
 def monitore_tasi(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:

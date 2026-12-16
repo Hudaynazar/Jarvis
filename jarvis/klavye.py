@@ -204,11 +204,11 @@ def enter_bas(hwnd: int) -> None:
     """Yalnızca imleç bu uygulamanın bir yazma kutusundaysa Enter'a basar."""
     pid = _pid(hwnd)
     if not onde_mi(hwnd):
-        raise RuntimeError("uygulama önde değil, göndermedim")
+        raise RuntimeError("uygulama önde değil")
     with _uia():
         odak = auto.GetFocusedControl()
         if not odak or odak.ProcessId not in surecler(pid) or odak.ControlTypeName != "EditControl":
-            raise RuntimeError("imleç bir yazma kutusunda değil, göndermedim")
+            raise RuntimeError("imleç bir yazma kutusunda değil")
     _gonder([_tus(vk=VK_RETURN), _tus(vk=VK_RETURN, bayrak=KEYEVENTF_KEYUP)])
 
 
@@ -374,8 +374,9 @@ def arkadan_enter(hwnd: int) -> None:
             if not _deger(kutu):
                 raise RuntimeError("kutu boş, gönderecek bir şey yok")
             arka.etkinlestir(cizen)
+            # Yalnızca tuşa basma/bırakma. Ayrıca WM_CHAR '\r' gönderilirse uygulama mesajı gönderdikten
+            # sonra boş kutuya bir de yeni satır ekliyordu: kutuda iki boş satır kalıyordu (2026-12-16)
             user32.PostMessageW(cizen, WM_KEYDOWN, VK_RETURN, 1 | tara)
-            user32.PostMessageW(cizen, WM_CHAR, 0x0D, 1 | tara)
             user32.PostMessageW(cizen, WM_KEYUP, VK_RETURN, 1 | tara | 0xC0000000)
             gitti = _bekle(lambda: not _deger(kutu), 2.0)
         if not gitti:

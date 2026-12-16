@@ -369,7 +369,8 @@ def yaz(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
         kutu = klavye.arkadan_yaz(p.hwnd, metin)
         nereye = _kutu_adi(kutu)
         gunluk.kaydet("yaz: arkadan")
-        return True, (f"{nereye} yazdım, göndermedim." if nereye else "Yazdım, göndermedim.")
+        # "göndermedim" denmez: kullanıcı isteği (2026-12-16); gönderilince gonder zaten söylüyor
+        return True, (f"{nereye} yazdım." if nereye else "Yazdım.")
     except klavye.ArkadanOlmaz as hata:
         if tepsideydi and "seçili bir yazma kutusu yok" in str(hata):
             # WhatsApp penceresi kapatılınca (tepsiye inince) açık sohbet de kapanıyor (2026-12-15)
@@ -388,7 +389,7 @@ def yaz(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
     except RuntimeError as hata:
         return False, f"{p.program} içine yazamadım: {hata}."
     gunluk.kaydet("yaz: one getirerek")
-    return True, "Yazdım, göndermedim."
+    return True, "Yazdım."
 
 
 def gonder(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, str]:
