@@ -93,8 +93,8 @@ KURALLAR: list[tuple[str, object]] = [
     (r"(?:sesi (?:kapat|sustur)|sessize al)", lambda m: [_adim("ses", deger="kapat")]),
     (r"(?:sesi|ses) yüzde " + _SAYI + _YAP,
      lambda m: [_adim("ses", deger=str(min(100, _sayi(m["sayi"]))))]),
-    (r"(?:(?:müziği|müzik|şarkıyı|videoyu) )?(?:durdur|duraklat)", lambda m: [_adim("medya", deger="duraklat")]),
-    (r"(?:müziği|müzik|şarkıyı|şarkı|videoyu) (?:başlat|oynat|devam ettir|aç)", lambda m: [_adim("medya", deger="oynat")]),
+    (r"(?:(?:müziği|müzik|şarkıyı|videoyu) )?(?:durdur|duraklat)|(?:müziği|şarkıyı) kapat", lambda m: [_adim("medya", deger="duraklat")]),
+    (r"(?:(?:müziği|müzik|şarkıyı|şarkı|videoyu) )?(?:başlat|oynat|devam ettir|devam et|çal)", lambda m: [_adim("medya", deger="oynat")]),
     (r"(?:sonraki şarkı(?:ya geç)?|sonraki şark[ıi](?:yı|ye|ya) geç|şarkıyı geç|sonraki şarkıyı aç)",
      lambda m: [_adim("medya", deger="sonraki")]),
     (r"(?:önceki şarkı(?:ya (?:geç|dön))?|önceki şarkıyı aç)", lambda m: [_adim("medya", deger="önceki")]),
@@ -130,6 +130,13 @@ def _whatsapp_yaz(metin: str, kelimeler: list[tuple[str, float]]) -> list[Adim] 
     return adimlar
 
 
+def _kural(metin: str) -> list[Adim] | None:
+    for desen, uret in KURALLAR:
+        if m := re.fullmatch(desen, metin):
+            return uret(m)
+    return None
+
+
 def anla(wav: bytes) -> Plan | None:
     """Komutu yerel olarak anlayabildiyse planı, yoksa None (Gemini'ye gider) döndürür."""
     if not config.YEREL_KOMUT or not wav:
@@ -148,13 +155,9 @@ def anla(wav: bytes) -> Plan | None:
     adimlar = _whatsapp_yaz(metin, kelimeler)
     if adimlar is None:
         if min([g for k, g in kelimeler if k not in _ONEMSIZ] or [0]) < GUVEN:
-            return None
-        adimlar = _gonder_kurali(metin, kelimeler)
-        if adimlar is None:
-            for desen, uret in KURALLAR:
-                if m := re.fullmatch(desen, metin):
-                    adimlar = uret(m)
-                    break
+            adimlar = None  # emin değil: aşağıda ekrana yazılıp Gemini'ye gider
+        else:
+            adimlar = _gonder_kurali(metin, kelimeler) or _kural(metin)
     if not adimlar:
         # Yalnızca ekrana (diske yazılmaz): gerçek mikrofonda neden yerelde çözülmediği görülsün
         en_dusuk = min(g for _, g in kelimeler)
