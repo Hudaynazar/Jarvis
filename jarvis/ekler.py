@@ -270,14 +270,20 @@ def discord(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, st
                   ("sagir", True): "Sağırlaştırdım.", ("sagir", False): "Sağırlaştırmayı kaldırdım."}[hangi, kapali_olsun]
 
 
-# ---- WhatsApp: adı söylenen kişinin sohbetini aç (arkadan, pencere öne gelmeden) ----
-# Arama kutusuna yazılır (UI Automation ValuePattern), sonuçlardan adı en iyi eşleşen satıra
-# "tıklanır" (LegacyIAccessible varsayılan eylemi). Yanlış kişiye gitme riskine karşı: eşleşme zayıfsa
-# ya da iki aday çok yakınsa açılmaz; bu komutta "gönder" denmiş olsa bile main göndermez (sohbet
-# değişti, kullanıcı önce kime yazıldığını duysun). Kişi adları yalnızca bellekte/ekranda; loga yazılmaz.
+# ---- WhatsApp: adı söylenen kişinin sohbetini aç (arkadan, odak çalmadan) ----
+# Arama kutusuna yazılır (UI Automation ValuePattern); "Sohbetler"/"Kişiler" bölümündeki satırların
+# tam adı okunur (arama, eşleşen harfleri ayrı yazı parçası yapıyor: "Ali" + " Kaya"). WhatsApp
+# odak almadan birkaç saniye üste alınır (çizsin), satıra arkadan fare tıklaması gönderilir, açılan
+# sohbet başlıktan doğrulanır. UIA varsayılan eylemi ve ok tuşları tutarsızdı (2026-12-17).
+# Doğrulanamazsa arama TEMİZLENMEZ: bekletilen tıklama sonradan işlenirse yine doğru satıra düşsün.
+# Yanlış kişiye gitme riskine karşı: eşleşme zayıfsa
+# ya da iki aday çok yakınsa açılmaz; açılan sohbet mesaj kutusunun adıyla doğrulanır; bu komutta
+# "gönder" denmiş olsa bile main göndermez. Kişi adları yalnızca bellekte/ekranda; loga yazılmaz.
 
 KISI_ESIGI = 85        # adın eşleşme puanı (rapidfuzz WRatio)
 sohbet_degisti = False  # main: bu komutta sohbet_ac başarılı olduysa gönder bekletilir
+_KISI_BOLUMU = re.compile(r"sohbet|kişi|chat|contact", re.I)
+_son_belirsiz: tuple[str, float] = ("", 0.0)  # (sorulan ad, zaman): aynı ad tekrar söylenirse birebir olanı seç
 
 
 def _ilk_yazi(satir) -> str:
@@ -286,14 +292,74 @@ def _ilk_yazi(satir) -> str:
                  if x.ControlTypeName == "TextControl" and (x.Name or "").strip()), "")
 
 
+def _satir_adi(satir) -> str | None:
+    """Arama sonucu satırındaki sohbet adı (parçalı yazıların birleşimi). Bölüm başlığıysa None."""
+    import uiautomation as auto
+    # Satır > (DataItem) > Group > Group > DataItem[ad + saat] > Group > Text parçaları
+    for x, d in auto.WalkControl(satir, maxDepth=5):
+        if x.ControlTypeName != "DataItemControl" or d < 2:
+            continue
+        grup = next((g for g in x.GetChildren() if g.ControlTypeName == "GroupControl"), None)
+        parcalar = [t.Name or "" for t in (grup.GetChildren() if grup else []) if t.ControlTypeName == "TextControl"]
+        if parcalar:
+            return "".join(parcalar).strip() or None
+    return None  # "Sohbetler", "Kişiler", "Mesajlar" gibi başlık satırı
+
+
 def _mesaj_kutusu(hepsi):
     return next((c for c, t, ad in hepsi if t == "EditControl" and re.search(r"sohbetine|mesaj yaz|type a message", ad, re.I)), None)
+
+
+class _UsteAl:
+    """Chromium/WebView2 penceresi (WhatsApp) başka pencerelerin altında tamamen kalınca ya da
+    küçültülünce sayfayı çizmeyi bırakıyor; arkadan gönderilen fare tıklaması da bir sonraki çizime
+    kadar BEKLETİLİYOR (2026-12-17: tıklama sonradan, arama temizlenmiş listede başka kişinin
+    sohbetine düştü). Birkaç saniyeliğine odağı almadan en üste çıkarılır, sonra eski yerine
+    (z sırası, küçük/gizli hali) konur. Tam ekran bir oyunla aynı monitördeyse yapmaz."""
+
+    SWP = 0x0001 | 0x0002 | 0x0010  # NOSIZE | NOMOVE | NOACTIVATE
+
+    def __init__(self, hwnd: int):
+        self.hwnd = hwnd
+
+    def __enter__(self):
+        from . import klavye
+        u = ctypes.windll.user32
+        self.onceki = u.GetForegroundWindow()
+        self.gizliydi = not u.IsWindowVisible(self.hwnd)
+        self.kucuktu = bool(u.IsIconic(self.hwnd))
+        ayni_ekran = u.MonitorFromWindow(self.hwnd, 2) == u.MonitorFromWindow(self.onceki, 2)
+        if klavye.tam_ekran_mi() and ayni_ekran and not klavye.onde_mi(self.hwnd):
+            raise klavye.ArkadanOlmaz("oyunla aynı ekranda")
+        self.ustteki = u.GetWindow(self.hwnd, 3)  # GW_HWNDPREV: geri koymak için
+        if self.gizliydi or self.kucuktu:
+            u.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE
+        u.SetWindowPos(self.hwnd, 0, 0, 0, 0, 0, self.SWP)  # HWND_TOP, odak almadan
+        self._koru()
+        return self
+
+    def _koru(self):
+        from . import klavye, pencere
+        u = ctypes.windll.user32
+        if self.onceki and u.GetForegroundWindow() != self.onceki and u.IsWindow(self.onceki):
+            pencere.one_getir(pencere.Pencere(self.onceki, klavye._pid(self.onceki), "", "", ""))
+
+    def __exit__(self, *_):
+        u = ctypes.windll.user32
+        if self.gizliydi:
+            u.ShowWindow(self.hwnd, 0)  # SW_HIDE: tepsiye geri
+        elif self.kucuktu:
+            u.ShowWindow(self.hwnd, 7)  # SW_SHOWMINNOACTIVE
+        elif self.ustteki and u.IsWindow(self.ustteki):
+            u.SetWindowPos(self.hwnd, self.ustteki, 0, 0, 0, 0, self.SWP)  # eski z sırasına
+        self._koru()
 
 
 def _arkadan_tikla(eleman, ornek) -> bool:
     """Elemanın ortasına, pencere öne gelmeden fare tıklaması gönderir (Chromium/WebView2 çizim
     penceresine PostMessage). UIA'nın "varsayılan eylem"i WhatsApp'ın sohbet satırını açmıyor
-    (2026-12-17). ornek: aynı sayfadaki herhangi bir eleman (çizen pencereyi bulmak için)."""
+    (2026-12-17). ornek: aynı sayfadaki herhangi bir eleman (çizen pencereyi bulmak için).
+    DİKKAT: pencere çizmiyorsa (örtülü, küçük) tıklama bekletilir: önce _UsteAl."""
     from . import klavye
     u = ctypes.windll.user32
     cizen = klavye._cizen_pencere(ornek)
@@ -315,11 +381,60 @@ def _arkadan_tikla(eleman, ornek) -> bool:
     return True
 
 
+_BASLIK = re.compile(r"^(?:kişi bilgisi|profil ayrıntıları|grup bilgisi|contact info|profile details|group info)\s+(.+)$", re.I)
+
+
+def _acik_sohbet(hwnd: int) -> str:
+    """Açık sohbetin adı: başlıktaki "Kişi bilgisi <ad>" düğmesinden (salt okunur sohbetlerde mesaj
+    kutusu yok), yoksa mesaj kutusunun adından ("<ad> sohbetine bir mesaj yazın")."""
+    hepsi = _elemanlar(hwnd, 40)
+    for c, t, n in hepsi:
+        m = _BASLIK.match(n) if t == "ButtonControl" else None
+        if m:
+            return m.group(1).strip()
+    kutu = _mesaj_kutusu(hepsi)
+    return kutu.Name.split(" sohbetine")[0] if kutu else ""
+
+
+def _ayni_sohbet(acik: str, isim: str) -> bool:
+    return acik == isim or acik.startswith(isim + " ")  # kendi sohbeti: "@ad (Siz)"
+
+
+def _aday_sec(ad: str, adaylar: list) -> tuple[str, object] | str:
+    """(isim, satır) ya da kullanıcıya söylenecek hata metni."""
+    from rapidfuzz import fuzz
+    global _son_belirsiz
+    kucuk = ad.casefold()
+    tam = [(isim, satir) for isim, satir in adaylar if isim.casefold() == kucuk]
+    uzun = [isim for isim, _ in adaylar if isim.casefold().startswith(kucuk + " ")]
+    tekrar = _son_belirsiz[0] == kucuk and time.monotonic() - _son_belirsiz[1] < 120
+    if len(tam) == 1 and (not uzun or tekrar):
+        _son_belirsiz = ("", 0.0)
+        return tam[0]  # birebir aynı ad tek (ve "Ali Kaya" gibi uzunu yok ya da soruldu, yine bu dendi)
+    if len(tam) == 1:
+        _son_belirsiz = (kucuk, time.monotonic())
+        adlar = [tam[0][0]] + uzun[:2]
+        return (f"Birden fazla {ad} var: {', '.join(adlar[:-1])} ve {adlar[-1]}. Hangisine? Tam adını söyle; "
+                f"yalnızca {tam[0][0]} olansa yine {ad} de.")
+    puanli = sorted(((fuzz.WRatio(kucuk, isim.casefold()), isim, satir) for isim, satir in adaylar
+                     if len(isim) >= 2 and re.search(r"\w", isim)), key=lambda x: -x[0])
+    tekil = []
+    for puan, isim, satir in puanli:
+        if isim.casefold() not in [i.casefold() for _, i, _ in tekil]:
+            tekil.append((puan, isim, satir))
+    if not tekil or tekil[0][0] < KISI_ESIGI:
+        return f"WhatsApp'ta {ad} adında bir sohbet bulamadım."
+    yakin = [i for p, i, _ in tekil[1:] if p >= KISI_ESIGI and tekil[0][0] - p < 5]
+    if yakin:
+        adlar = [tekil[0][1]] + yakin[:2]
+        return f"Birden fazla {ad} var: {', '.join(adlar[:-1])} ve {adlar[-1]}. Hangisine? Tam adını söyle."
+    return tekil[0][1], tekil[0][2]
+
+
 def sohbet_ac(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, str]:
     """hedef: kişi ya da grup adı ("Ali"). WhatsApp'ta o sohbeti açar; yazmaz, göndermez."""
     global sohbet_degisti
     import uiautomation as auto
-    from rapidfuzz import fuzz
     from . import klavye
     ad = re.sub(r"['’](?:[aeıioöuü]|y[aeıioöuü]|n[ıiuü]n|[ıiuü]n|d[ae]|t[ae])$", "", hedef.strip())
     if not ad:
@@ -328,65 +443,70 @@ def sohbet_ac(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, 
     if not bulunan:
         return False, "WhatsApp açık değil."
     hwnd = bulunan[0].hwnd
-    with klavye._uia(), klavye._Arkadan(hwnd):
-        hepsi = _elemanlar(hwnd)
-        kutu = _mesaj_kutusu(hepsi)
-        onceki_kutu = kutu.Name if kutu else ""
-        # arama kutusu: mesaj kutusu olmayan yazma kutusu (içinde yazı varken adı boş görünüyor)
-        ara = next((c for c, t, n in hepsi if t == "EditControl"
-                    and not re.search(r"sohbetine|mesaj yaz|type a message", n, re.I)), None)
-        if not ara:
-            return False, "WhatsApp'ın arama kutusunu bulamadım."
-        arama = ara.GetPattern(auto.PatternId.ValuePattern)
-        try:
-            arama.SetValue(ad)
-            adaylar = []
-            for _ in range(15):  # sonuçlar gelsin
-                time.sleep(0.3)
-                tablo = next((c for c, t, n in _elemanlar(hwnd) if t == "DataGridControl"
-                              and re.match(r"arama|search", n, re.I)), None)
-                if tablo:
-                    adaylar = [(satir, _ilk_yazi(satir)) for satir in tablo.GetChildren()]
-                    if any(isim for _, isim in adaylar):
+    try:
+        ustte = _UsteAl(hwnd)
+        ustte.__enter__()  # çizsin: yoksa tıklama bekletilir (yukarıdaki açıklama)
+    except klavye.ArkadanOlmaz:
+        return False, "Oyun WhatsApp'la aynı ekranda açıkken sohbet değiştiremiyorum."
+    temizle = True
+    try:
+        with klavye._uia():
+            hepsi = _elemanlar(hwnd)
+            # arama kutusu: mesaj kutusu olmayan yazma kutusu (içinde yazı varken adı boş görünüyor)
+            ara = next((c for c, t, n in hepsi if t == "EditControl"
+                        and not re.search(r"sohbetine|mesaj yaz|type a message", n, re.I)), None)
+            if not ara:
+                return False, "WhatsApp'ın arama kutusunu bulamadım."
+            arama = ara.GetPattern(auto.PatternId.ValuePattern)
+            try:
+                arama.SetValue(ad)
+                adaylar = []
+                for _ in range(15):  # sonuçlar gelsin
+                    time.sleep(0.3)
+                    tablo = next((c for c, t, n in _elemanlar(hwnd) if t == "DataGridControl"
+                                  and re.match(r"arama|search", n, re.I)), None)
+                    if not tablo:
+                        continue
+                    bolum, adaylar = "", []
+                    for satir in tablo.GetChildren():
+                        isim = _satir_adi(satir)
+                        if isim is None:
+                            bolum = _ilk_yazi(satir)
+                        elif _KISI_BOLUMU.search(bolum):  # "Mesajlar", "Ortak gruplar" sonuçları değil
+                            adaylar.append((isim, satir))
+                    if adaylar:
                         break
-            # "@" gibi tek karakterlik ya da harfsiz yazılar aday değil (WRatio kısa adlara yüksek puan verir)
-            adaylar = [(satir, isim) for satir, isim in adaylar
-                       if len(isim.strip()) >= 2 and re.search(r"\w", isim) and len(isim) * 2 >= len(ad)]
-            puanli = sorted(((fuzz.WRatio(ad.lower(), isim.lower()), isim, satir) for satir, isim in adaylar),
-                            key=lambda x: -x[0])
-            # aynı kişi birden çok satırda görünebilir (sohbet + mesaj sonucu): tekil adlar
-            tekil = []
-            for puan, isim, satir in puanli:
-                if isim not in [i for _, i, _ in tekil]:
-                    tekil.append((puan, isim, satir))
-            if not tekil or tekil[0][0] < KISI_ESIGI:
-                return False, f"WhatsApp'ta {ad} adında bir sohbet bulamadım."
-            if len(tekil) > 1 and tekil[1][0] >= KISI_ESIGI and tekil[0][0] - tekil[1][0] < 5:
-                return False, f"Birden fazla {ad} var: {tekil[0][1]} ve {tekil[1][1]}. Hangisi?"
-            _, isim, satir = tekil[0]
-            acildi = False
-            if _arkadan_tikla(satir, ara):
+                secim = _aday_sec(ad, adaylar)
+                if isinstance(secim, str):
+                    return False, secim
+                isim, satir = secim
+                if not _arkadan_tikla(satir, ara):
+                    return False, f"{isim} sohbetini açamadım."
+                acildi = False
                 for _ in range(15):
                     time.sleep(0.3)
-                    kutu = _mesaj_kutusu(_elemanlar(hwnd, 30))
-                    # mesaj kutusunun adı "<isim> sohbetine bir mesaj yazın": doğru kişi mi, kesin bil
-                    if kutu and kutu.Name.startswith(isim + " "):
+                    if _ayni_sohbet(_acik_sohbet(hwnd), isim):  # doğru kişi mi, kesin bil
                         acildi = True
                         break
-        finally:
-            try:
-                arama.SetValue("")  # arama kutusunu temizle
-            except Exception:
-                pass
-        if not acildi:
-            return False, f"{isim} sohbetini açamadım."
-        # Arkadan tıklamayla açılan sohbette imleç mesaj kutusunda görünse de yazı düşmüyor:
-        # kutuya da bir kez tıklanınca sonraki "yaz" çalışıyor (2026-12-17, kendi sohbetinde denendi)
-        time.sleep(0.3)
-        kutu = _mesaj_kutusu(_elemanlar(hwnd, 30))
-        if kutu:
-            _arkadan_tikla(kutu, kutu)
-            time.sleep(0.2)
+                if not acildi:
+                    temizle = False  # bekletilen tıklama sonradan başka birinin satırına düşmesin
+                    gunluk.kaydet("sohbet_ac: acilmadi, arama birakildi")
+                    return False, f"{isim} sohbetini açamadım. WhatsApp'ta aramayı açık bıraktım."
+            finally:
+                if temizle:
+                    try:
+                        arama.SetValue("")
+                    except Exception:
+                        pass
+            # Arkadan tıklamayla açılan sohbette imleç mesaj kutusunda görünse de yazı düşmüyor:
+            # kutuya da bir kez tıklanınca sonraki "yaz" çalışıyor (2026-12-17, kendi sohbetinde denendi)
+            time.sleep(0.3)
+            kutu = _mesaj_kutusu(_elemanlar(hwnd, 30))
+            if kutu:
+                _arkadan_tikla(kutu, kutu)
+                time.sleep(0.3)
+    finally:
+        ustte.__exit__(None, None, None)
     sohbet_degisti = True
     gunluk.kaydet("sohbet_ac: acildi")  # ad loga yazılmaz
     return True, f"{isim} sohbetini açtım."
