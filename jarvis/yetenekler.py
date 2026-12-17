@@ -385,9 +385,12 @@ def yaz(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
     if not klavye.one_gelmesini_bekle(p.hwnd):
         return False, f"{p.program} penceresini öne getiremedim, yazmadım."
     try:
-        klavye.kutuya_yaz(p.hwnd, metin)
+        dusti = klavye.kutuya_yaz(p.hwnd, metin)
     except RuntimeError as hata:
         return False, f"{p.program} içine yazamadım: {hata}."
+    if dusti is False:
+        gunluk.kaydet("yaz: one getirerek, kutuda gorunmedi")
+        return False, f"{p.program} içine yazmaya çalıştım ama yazı kutuda görünmüyor."
     gunluk.kaydet("yaz: one getirerek")
     return True, "Yazdım."
 

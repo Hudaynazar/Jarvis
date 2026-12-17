@@ -165,8 +165,9 @@ def _kutu_bul(hwnd: int, pid: int):
     return None
 
 
-def kutuya_yaz(hwnd: int, metin: str) -> None:
-    """Pencere önde olmalı. Yazma kutusunu bulur, odaklar ve metni yazar. Sorun olursa RuntimeError."""
+def kutuya_yaz(hwnd: int, metin: str) -> bool | None:
+    """Pencere önde olmalı. Yazma kutusunu bulur, odaklar ve metni yazar. Sorun olursa RuntimeError.
+    Yazı kutuda görünüyorsa True, görünmüyorsa False; kutu içeriğini göstermiyorsa None."""
     pid = _pid(hwnd)
     metin = " ".join(metin.split())  # satır sonu yok: Enter mesajı gönderebilir
     with _uia():
@@ -192,6 +193,13 @@ def kutuya_yaz(hwnd: int, metin: str) -> None:
                         _tus(scan=kod, bayrak=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]
         _gonder(olaylar)
         time.sleep(0.01)
+    # Yazı gerçekten kutuya düştü mü? (2026-12-17: WhatsApp'ta tuşlar gitti ama kutu boş kaldı, "Yazdım" denmişti)
+    with _uia():
+        try:
+            kutu.GetPattern(auto.PatternId.ValuePattern).Value
+        except Exception:
+            return None  # kutu içeriğini göstermiyor: doğrulanamaz
+        return _bekle(lambda: metin in " ".join(_deger(kutu).split()), 1.5)
 
 
 def _utf16(metin: str) -> list[int]:
