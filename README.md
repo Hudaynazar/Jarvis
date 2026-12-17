@@ -64,13 +64,24 @@ Model bulunamadı hatası alırsan `.venv\Scripts\python modeller.py` ile listey
   - Hızlı yerel komutlar (internetsiz, ~0,3-0,6 sn, yalnızca işlemci): "sesi kıs/aç/kapat", "sesi yüzde 50 yap",
     "müziği durdur/başlat", "sonraki/önceki şarkı", "saat kaç", "gönder", "WhatsApp'ı arka plana al",
     "WhatsApp'a ... yaz (ve gönder)". Vosk Türkçe modeli (`vosk-model-tr`, ~37 MB indirme, ~90 MB bellek) duyar;
-    cümle kalıba tam uymazsa ya da emin değilse komut Gemini'ye gider. Uygulama adlarını (Discord, Spotify...)
-    iyi duymadığı için onlar Gemini'de. Kapatmak için `.env`: `YEREL_KOMUT=0`.
+    cümle kalıba tam uymazsa ya da emin değilse komut Gemini'ye gider. Kapatmak için `.env`: `YEREL_KOMUT=0`.
+  - Ezber: yerelin anlamadığı bir komutu Gemini çözer ve iş başarılı olursa Jarvis o cümleyi (Vosk'un nasıl
+    duyduğuyla birlikte) hatırlar; aynı şeyi tekrar söyleyince internete gitmez. Uygulama adını yanlış duyduysa
+    ("Steam" -> "zihnini") o yanlış duyuşu da ad olarak öğrenir: sonra "zihnini kapat" da yerelde çalışır.
+    Ezber YALNIZCA BELLEKTE: diske yazılmaz, Jarvis kapanınca silinir. Mesaj yazma gibi serbest metinli
+    komutlar ezberlenmez.
   - Uygulama adları da internetsiz: "Spotify'ı aç", "Discord'u kapat", "Chrome'u öne getir",
     "Discord'un sesini kıs". Ad, "Jarvis" için açık olan İngilizce Vosk modeliyle yalnızca bilgisayardaki
     uygulama adları dinlenerek duyulur; fiil Türkçe modelden alınır.
   - Hava durumu: "hava nasıl", "yarın yağmur var mı", "İzmir'de bu hafta hava". Open-Meteo (ücretsiz,
     anahtarsız; yalnızca şehir adı gider). Varsayılan şehir `.env`: `SEHIR=İstanbul`.
+  - WhatsApp'ta kişiye yazma: "Ali'ye yaz akşam geliyorum". Jarvis WhatsApp'ın arama kutusunda kişiyi bulur,
+    sohbetini arkadan açar (pencere öne gelmez) ve yazar; o komutta "ve gönder" denmiş olsa bile GÖNDERMEZ,
+    "Ali sohbetine yazdım, doğru kişiyse 'gönder' de" der. Ad bulunamazsa ya da iki kişi çok benzerse
+    ("Ali Yılmaz", "Ali Kaya") hiçbir şey yazmaz, sorar.
+  - Spotify: "Spotify'da Tarkan çal", "Duman'dan Bu Akşam'ı aç". Spotify'ın kendi arama adresiyle arar,
+    en üstteki sonuca arkadan basar; Spotify bir an öne gelirse odak hemen önceki pencereye (oyuna) geri
+    verilir. Spotify kapalıysa açar, tepsideyse çaldıktan sonra tepsiye geri koyar.
   - Discord: "mikrofonumu kapat/aç", "sağırlaştır". Discord'un kendi düğmelerine arkadan basılır
     (kısayol tanımlamak gerekmez; Discord tepsideyken de, oyun açıkken de öne gelmez).
   - Google/YouTube araması, saat, sohbet.

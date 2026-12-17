@@ -79,5 +79,5 @@ powershell -ExecutionPolicy Bypass -File .\kurulum.ps1   # kurulum (tekrar çal�
 `jarvis/pencere.py` Windows API + pycaw · `jarvis/ses.py` edge-tts akışlı ses ·
 `jarvis/yerel.py` sık komutları Vosk Türkçe ile internetsiz anlama ·
 `jarvis/klavye.py` uygulamaların yazma kutusuna yazma (UI Automation + SendInput) ·
-`jarvis/ekler.py` hava durumu, Discord sustur (Spotify çalma yarım, bağlı değil) ·
+`jarvis/ekler.py` hava durumu, Spotify'da çal, Discord sustur, WhatsApp'ta kişinin sohbetini aç ·
 `jarvis/tepsi.py` tepsi simgesi, açılışta başlatma · `jarvis/gunluk.py` teknik log · `jarvis/config.py` `.env`

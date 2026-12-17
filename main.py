@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from jarvis import config, eylemler, gunluk, ses, yerel, yetenekler
+from jarvis import config, ekler, eylemler, gunluk, ses, yerel, yetenekler
 from jarvis.beyin import Beyin
 
 KARSILAMA = ["Ne oldu?", "Efendim?"]
@@ -44,6 +44,7 @@ def _uygula(adim, onceki) -> tuple[bool, str]:
 def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tuple[str, dict]:
     """Komutu anlar ve adımları sırayla uygular. (söylenecek cevap, aşama süreleri) döndürür."""
     sureler = {}
+    ekler.sohbet_degisti = False
     t = time.perf_counter()
     plan = yerel.anla(wav) if wav else None  # sık komutlar: internetsiz, ~0,3 sn
     if plan:
@@ -64,7 +65,8 @@ def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tu
 
     t = time.perf_counter()
     sohbet_var = any(a.eylem == "sohbet" for a in plan.adimlar)
-    sonuclar: list[tuple[bool, str, bool]] = []  # (başarılı, ajanın mesajı, gerçek mesaj söylensin mi)
+    sonuclar: list[tuple[bool, str, bool]] = []
+    sohbet_acilamadi = False  # (başarılı, ajanın mesajı, gerçek mesaj söylensin mi)
     onceki = None
     for adim in plan.adimlar[:5]:
         if adim.eylem == "sohbet":
@@ -75,7 +77,16 @@ def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tu
             gunluk.kaydet(f"bilinmeyen eylem {adim.eylem}")
             sonuclar.append((False, YAPAMIYORUM, True))
             continue
+        if adim.eylem in ("yaz", "gonder") and sohbet_acilamadi:
+            continue  # kişinin sohbeti açılamadı: açık olan BAŞKA sohbete yazma/gönderme (2026-12-17)
+        if adim.eylem == "gonder" and ekler.sohbet_degisti:
+            # Bu komutta başka birinin sohbeti açıldı: yanlış kişiye gitmesin, önce kullanıcı duysun
+            sonuclar.append((True, "Doğru kişiyse 'gönder' de, göndereyim.", True))
+            onceki = adim
+            continue
         basarili, sonuc = _uygula(adim, onceki)
+        if adim.eylem == "sohbet_ac" and not basarili:
+            sohbet_acilamadi = True
         gercek = not basarili or adim.eylem in eylemler.BILGI_VEREN or eylemler.YEDEK_KULLANILDI
         if len(plan.adimlar) > 1:
             print(f"   {'✓' if basarili else '✗'} {adim.eylem}: {sonuc}")
@@ -85,6 +96,8 @@ def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tu
         gunluk.kaydet(f"eylem {adim.eylem} {'tamam' if basarili else 'basarisiz'}")
         onceki = adim
     sureler["eylem"] = time.perf_counter() - t
+    if "yerel" not in sureler and sonuclar and all(b for b, _, _ in sonuclar):
+        yerel.ogren([a for a in plan.adimlar if a.eylem != "sohbet"])  # bir dahakine yerelde (yalnızca bellek)
 
     if not sonuclar:  # sohbet
         cevap = plan.cevap or ANLAYAMADIM

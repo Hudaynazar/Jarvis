@@ -262,6 +262,87 @@ def _uygulama_komutu(wav: bytes, metin: str, zamanli) -> list[Adim] | None:
     return _fiil_adimi(hedef, " ".join(k for k, _ in kuyruk), min(g for _, g in kuyruk))
 
 
+# ---- Ezber: Gemini'nin çözdüğü komutlardan öğrenme (YALNIZCA BELLEKTE; kullanıcı kararı 2026-12-17) ----
+# Vosk bir komutu anlayamayınca Gemini çözer. Gemini'nin planı başarıyla uygulanınca:
+# 1) Vosk'un duyduğu cümle -> plan ezberlenir (aynı cümle bir daha yerelde çözülür).
+# 2) Cümle "<ad> <fiil>" biçimindeyse Vosk'un o uygulamanın adını nasıl duyduğu öğrenilir
+#    ("sportif ay kapat" -> "sportif ay" = spotify); sonra "sportif ayı aç", "sportif ayın sesini kıs"
+#    de yerelde çalışır. Mesaj, not, dosya adı, arama gibi serbest metin içeren komutlar öğrenilmez.
+# Diske hiçbir şey yazılmaz; Jarvis kapanınca ezber sıfırlanır.
+
+EZBERLENEBILIR = {"uygulama_ac", "uygulama_kapat", "kucult", "one_getir", "monitore_tasi", "ses", "medya",
+                  "saat", "hava", "discord", "zamanlayici_durum"}
+_ADLI = {"uygulama_ac", "uygulama_kapat", "kucult", "one_getir", "ses"}  # hedef bir uygulama adı
+EZBER_SINIRI = 300
+_ezber: dict[str, list[Adim]] = {}       # Vosk'un duyduğu cümle -> adımlar
+_takma_adlar: dict[str, str] = {}        # Vosk'un duyduğu ad ("sportif ay") -> uygulama ("spotify")
+_son_duyulan: tuple[str, list] | None = None  # son komutta Vosk'un duyduğu (Gemini'ye gittiyse)
+
+
+def _anahtar(metin: str) -> str:
+    return " ".join(metin.lower().replace("'", " ").split())
+
+
+def _sayi_mi(kelime: str) -> bool:
+    return kelime.isdigit() or kelime in _BIRLER or kelime in _ONLAR or kelime == "yüz"
+
+
+def _ezberden(metin: str, zamanli) -> tuple[list[Adim], str] | None:
+    from rapidfuzz import fuzz
+    anahtar = _anahtar(metin)
+    if anahtar in _ezber:
+        return [a.model_copy() for a in _ezber[anahtar]], "ezber"
+    # Vosk aynı cümleyi her seferinde biraz farklı duyabilir: son kelime (Türkçede fiil) aynıysa
+    # ve cümle çok benziyorsa aynı komut say
+    son = anahtar.split()[-1]
+    sayili = any(_sayi_mi(k) for k in anahtar.split())  # "yüzde kırk" ile "yüzde elli" karışmasın
+    for k, adimlar in _ezber.items():
+        if not sayili and k.split()[-1] == son and fuzz.ratio(k, anahtar) >= 90 \
+                and not any(_sayi_mi(x) for x in k.split()):
+            return [a.model_copy() for a in adimlar], "ezber"
+    # Öğrenilmiş takma ad + fiil: "<ad> <fiil>" (adın kelime sayısı serbest)
+    if not _takma_adlar:
+        return None
+    kelimeler = anahtar.split()
+    for i in reversed(range(1, len(kelimeler))):  # en uzun ad önce
+        ad, fiil = " ".join(kelimeler[:i]), " ".join(kelimeler[i:])
+        if not any(re.fullmatch(desen, fiil) for desen, _, _ in _FIILLER):
+            continue
+        en_iyi = max(_takma_adlar, key=lambda t: fuzz.ratio(t, ad))
+        if fuzz.ratio(en_iyi, ad) >= 85:
+            guven = min([g for _, g, *_ in zamanli[i:]] or [0])
+            if adimlar := _fiil_adimi(_takma_adlar[en_iyi], fiil, guven):
+                return adimlar, "takma ad"
+    return None
+
+
+def ogren(adimlar: list[Adim]) -> None:
+    """main: Gemini'nin planı başarıyla uygulandıktan sonra çağırır."""
+    global _son_duyulan
+    if not _son_duyulan or not adimlar or not config.YEREL_KOMUT:
+        return
+    metin, kelimeler = _son_duyulan
+    _son_duyulan = None
+    if not all(a.eylem in EZBERLENEBILIR for a in adimlar):
+        return
+    anahtar = _anahtar(metin)
+    if len(anahtar) < 3:
+        return
+    if len(_ezber) >= EZBER_SINIRI:
+        _ezber.pop(next(iter(_ezber)))  # en eskisi
+    _ezber[anahtar] = [a.model_copy() for a in adimlar]
+    # takma ad: tek adım, hedefi bir uygulama, cümle "<ad> <fiil>" ise
+    if len(adimlar) == 1 and adimlar[0].eylem in _ADLI and adimlar[0].hedef.strip():
+        sozcukler = anahtar.split()
+        for i in reversed(range(1, len(sozcukler))):  # en uzun ad: "disk ordunun", "disk" değil
+            if any(re.fullmatch(desen, " ".join(sozcukler[i:])) for desen, _, _ in _FIILLER):
+                ad = " ".join(sozcukler[:i])
+                if len(ad) >= 3:
+                    _takma_adlar[ad] = adimlar[0].hedef.strip().lower()
+                break
+    gunluk.kaydet("ezber: ogrenildi")  # yalnızca olay; cümle loga yazılmaz
+
+
 def _kural(metin: str) -> list[Adim] | None:
     for desen, uret in KURALLAR:
         if m := re.fullmatch(desen, metin):
@@ -271,6 +352,8 @@ def _kural(metin: str) -> list[Adim] | None:
 
 def anla(wav: bytes) -> Plan | None:
     """Komutu yerel olarak anlayabildiyse planı, yoksa None (Gemini'ye gider) döndürür."""
+    global _son_duyulan
+    _son_duyulan = None
     if not config.YEREL_KOMUT or not wav:
         return None
     if not _hazir.wait(timeout=0.5) or _model is None:
@@ -290,14 +373,21 @@ def anla(wav: bytes) -> Plan | None:
             adimlar = None  # emin değil: aşağıda ekrana yazılıp Gemini'ye gider
         else:
             adimlar = _gonder_kurali(metin, kelimeler) or _kural(metin)
+    kaynak = "kural"
     if not adimlar:
         try:
             adimlar = _uygulama_komutu(wav, metin, zamanli)
         except Exception as hata:
             gunluk.hata("yerel uygulama", hata)
     if not adimlar:
+        if bulunan := _ezberden(metin, zamanli):
+            adimlar, kaynak = bulunan
+    if not adimlar:
+        _son_duyulan = (metin, kelimeler)  # Gemini çözerse öğrenilsin
         # Yalnızca ekrana (diske yazılmaz): gerçek mikrofonda neden yerelde çözülmediği görülsün
         en_dusuk = min(g for _, g in kelimeler)
         print(f"(yerel: {metin!r} duydum, en düşük güven {en_dusuk:.2f}; Gemini'ye soruyorum)")
         return None
+    if kaynak != "kural":
+        print("(yerel: " + {"ezber": "ezberden", "takma ad": "öğrenilmiş addan"}[kaynak] + ")")
     return Plan(duyulan=metin, adimlar=adimlar, cevap="")

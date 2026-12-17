@@ -1,8 +1,9 @@
-"""Ek yetenekler (2026-12-17): hava durumu, Discord mikrofon/sağırlaştırma; Spotify'da çalma (yarım).
+"""Ek yetenekler (2026-12-17): hava durumu, Spotify'da çalma, Discord mikrofon/sağırlaştırma.
 Yüklenince kendini eylemler.EYLEMLER ve BILGI_VEREN'e ekler (yetenekler.py gibi)."""
 import ctypes
 import ctypes.wintypes
 import json
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -137,10 +138,15 @@ def _elemanlar(hwnd: int, derinlik: int = 40) -> list:
     return []
 
 
-# ---- Spotify: arama kutusuna yaz, en iyi sonucu çal ----
+# ---- Spotify: arama sayfasını aç, en iyi sonucu çal (hesap/giriş gerekmez) ----
+# Arama, Spotify'ın kendi "spotify:search:..." adresiyle açılır: arama kutusuna UI Automation ile
+# yazmak ana sayfadayken aramayı başlatmıyordu ve arkadaki Spotify'da sonuçlar güncellenmiyordu
+# (2026-12-17). Adres Spotify'ı bir an öne getirebiliyor; Jarvis odağı hemen önceki pencereye
+# (oyuna) geri verir. Sonuçlar Spotify arkada kalsa da geliyor; "Çal" düğmesine arkadan basılır.
 
 _SPOTIFY_BOS = ("spotify", "spotify free", "spotify premium")  # çalmıyorken pencere başlığı
 _CAL = ("Çal", "Play")
+_son_sorgu = ""
 
 
 def _sonuc_dugmeleri(hwnd: int) -> list:
@@ -154,118 +160,72 @@ def _sonuc_dugmeleri(hwnd: int) -> list:
     return [(c, ad) for c, t, ad in hepsi[i:] if t == "ButtonControl" and ad.split(":")[0] in _CAL]
 
 
-class _UsteAl:
-    """Spotify (Chromium) başka pencerelerin altında tamamen kalınca ya da küçültülünce sayfayı
-    çizmeyi bırakıyor; arama sonuçları hiç gelmiyor (2026-12-17). Birkaç saniyeliğine odağı
-    almadan en üste çıkarılır, sonra eski yerine (z sırası, küçük/gizli hali) konur.
-    Tam ekran bir oyunla aynı monitördeyse oyunun üstünde belirmesin diye bunu yapmaz."""
-
-    SWP = 0x0001 | 0x0002 | 0x0010  # NOSIZE | NOMOVE | NOACTIVATE
-
-    def __init__(self, hwnd: int):
-        self.hwnd = hwnd
-
-    def __enter__(self):
-        from . import klavye
-        u = ctypes.windll.user32
-        self.onceki = u.GetForegroundWindow()
-        self.gizliydi = not u.IsWindowVisible(self.hwnd)
-        self.kucuktu = bool(u.IsIconic(self.hwnd))
-        ayni_ekran = u.MonitorFromWindow(self.hwnd, 2) == u.MonitorFromWindow(self.onceki, 2)
-        if klavye.tam_ekran_mi() and ayni_ekran and not klavye.onde_mi(self.hwnd):
-            raise klavye.ArkadanOlmaz("oyunla aynı ekranda")
-        self.ustteki = u.GetWindow(self.hwnd, 3)  # GW_HWNDPREV: geri koymak için
-        if self.gizliydi or self.kucuktu:
-            u.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE
-        u.SetWindowPos(self.hwnd, 0, 0, 0, 0, 0, self.SWP)  # HWND_TOP, odak almadan
-        self._koru()
-        return self
-
-    def _koru(self):
-        from . import klavye, pencere
-        u = ctypes.windll.user32
-        if self.onceki and u.GetForegroundWindow() != self.onceki and u.IsWindow(self.onceki):
-            pencere.one_getir(pencere.Pencere(self.onceki, klavye._pid(self.onceki), "", "", ""))
-
-    def __exit__(self, *_):
-        u = ctypes.windll.user32
-        if self.gizliydi:
-            u.ShowWindow(self.hwnd, 0)  # SW_HIDE: tepsiye geri
-        elif self.kucuktu:
-            u.ShowWindow(self.hwnd, 7)  # SW_SHOWMINNOACTIVE
-        elif self.ustteki and u.IsWindow(self.ustteki):
-            u.SetWindowPos(self.hwnd, self.ustteki, 0, 0, 0, 0, self.SWP)  # eski z sırasına
-        self._koru()
-
-
-def _spotify_baslik(hwnd: int) -> str:
-    from . import pencere
-    return pencere._baslik(hwnd)
+def _odagi_koru(onceki: int, sure: float) -> None:
+    """Spotify öne geçerse odağı hemen önceki pencereye geri ver (sure boyunca izler)."""
+    from . import klavye, pencere
+    u = ctypes.windll.user32
+    if not onceki or not u.IsWindow(onceki):
+        return
+    bitis = time.monotonic() + sure
+    while time.monotonic() < bitis:
+        on = u.GetForegroundWindow()
+        if on != onceki and pencere._program_adi(klavye._pid(on)) == "spotify":
+            pencere.one_getir(pencere.Pencere(onceki, klavye._pid(onceki), "", "", ""))
+        time.sleep(0.03)
 
 
 def spotify_cal(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, str]:
-    """hedef: şarkı, sanatçı ya da çalma listesi adı. Spotify'da arar, en üstteki sonucu çalar.
-    Spotify öne gelmez (oyun oynarken de); küçültülmüş ya da tepsideyse görünmeden arkada açılır."""
+    """hedef: şarkı, sanatçı ya da çalma listesi adı. Spotify'da arar, en üstteki sonucu çalar."""
+    global _son_sorgu
+    import os
     import uiautomation as auto
     from . import klavye, pencere
     sorgu = " ".join(hedef.split())
     if not sorgu:
         return False, "Spotify'da ne çalayım?"
+    u = ctypes.windll.user32
+    onceki = u.GetForegroundWindow()
+    if pencere._program_adi(klavye._pid(onceki)) == "spotify":
+        onceki = 0  # Spotify zaten öndeyse geri verilecek bir şey yok
     hwnd = _program_penceresi("spotify")
-    if not hwnd:
-        onceki = ctypes.windll.user32.GetForegroundWindow()
-        basarili, _ = eylemler.uygula("uygulama_ac", "spotify", "")
-        if not basarili:
-            return False, "Spotify'ı bulamadım."
-        for _ in range(40):  # açılması birkaç saniye sürer
+    acikti = hwnd is not None
+    gizliydi = acikti and not u.IsWindowVisible(hwnd)
+    kucuktu = acikti and bool(u.IsIconic(hwnd))
+    with klavye._uia():
+        eski = [ad for _, ad in _sonuc_dugmeleri(hwnd)[:4]] if acikti else []
+        try:
+            os.startfile("spotify:search:" + urllib.parse.quote(sorgu))  # Spotify kapalıysa açar
+        except OSError:
+            return False, "Spotify yüklü değil gibi."
+        _odagi_koru(onceki, 1.5 if acikti else 6.0)
+        dugme = None
+        for _ in range(40 if not acikti else 20):  # sonuçlar gelsin (eski aramanın düğmesine basılmasın)
             time.sleep(0.5)
-            if hwnd := _program_penceresi("spotify"):
+            hwnd = hwnd or _program_penceresi("spotify")
+            if not hwnd:
+                continue
+            sonuclar = _sonuc_dugmeleri(hwnd)
+            if sonuclar and (sorgu.lower() == _son_sorgu or [ad for _, ad in sonuclar[:4]] != eski):
+                time.sleep(0.4)  # liste tam otursun
+                dugme = (_sonuc_dugmeleri(hwnd) or sonuclar)[0][0]
                 break
-        if not hwnd:
-            return False, "Spotify açılmadı."
-        if onceki and ctypes.windll.user32.GetForegroundWindow() != onceki:
-            pencere.one_getir(pencere.Pencere(onceki, klavye._pid(onceki), "", "", ""))  # oyunu geri ver
-    try:
-        with klavye._uia(), _UsteAl(hwnd):
-            kutu = None
-            for _ in range(20):  # yeni açıldıysa arayüzün yüklenmesini bekle
-                kutu = next((c for c, t, _ in _elemanlar(hwnd, 20) if t == "ComboBoxControl"), None)
-                if kutu:
-                    break
-                time.sleep(0.5)
-            if not kutu:
-                return False, "Spotify'ın arama kutusunu bulamadım."
-            deger_kalibi = kutu.GetPattern(auto.PatternId.ValuePattern)
-            ayni_arama = deger_kalibi.Value.strip().lower() == sorgu.lower()
-            eski_sonuclar = [ad for _, ad in _sonuc_dugmeleri(hwnd)[:4]]
-            for _ in range(3):  # Spotify bazen sona fazladan bir harf ekliyor ("duman" -> "dumandad")
-                deger_kalibi.SetValue("")
-                time.sleep(0.4)
-                deger_kalibi.SetValue(sorgu)
-                time.sleep(0.6)
-                if deger_kalibi.Value.strip().lower() == sorgu.lower():
-                    break
-            onceki_baslik = _spotify_baslik(hwnd)
-            dugme = None
-            for _ in range(16):  # yeni sonuçlar gelsin (eski aramanın düğmesine basılmasın)
-                time.sleep(0.5)
-                sonuclar = _sonuc_dugmeleri(hwnd)
-                if sonuclar and (ayni_arama or [ad for _, ad in sonuclar[:4]] != eski_sonuclar):
-                    time.sleep(0.5)  # liste tam otursun
-                    dugme = (_sonuc_dugmeleri(hwnd) or sonuclar)[0][0]
-                    break
-            if not dugme:
-                return False, f"Spotify'da {sorgu} için çalınacak bir şey bulamadım."
-            dugme.GetPattern(auto.PatternId.InvokePattern).Invoke()
-            for _ in range(10):
-                time.sleep(0.4)
-                baslik = _spotify_baslik(hwnd)
-                if baslik.lower() not in _SPOTIFY_BOS and baslik != onceki_baslik:
-                    break
-    except klavye.ArkadanOlmaz:
-        return False, ("Spotify oyunla aynı ekranda arkada kaldığı için arayamıyorum; "
-                       "Spotify'ı öbür ekranda açık bırakırsan çalabilirim.")
-    baslik = _spotify_baslik(hwnd)
+        _odagi_koru(onceki, 0.1)
+        if not dugme:
+            return False, f"Spotify'da {sorgu} için çalınacak bir şey bulamadım."
+        _son_sorgu = sorgu.lower()
+        onceki_baslik = pencere._baslik(hwnd)
+        dugme.GetPattern(auto.PatternId.InvokePattern).Invoke()
+        for _ in range(12):
+            time.sleep(0.4)
+            baslik = pencere._baslik(hwnd)
+            if baslik.lower() not in _SPOTIFY_BOS and baslik != onceki_baslik:
+                break
+    if gizliydi:
+        u.ShowWindow(hwnd, 0)   # tepsiye geri
+    elif kucuktu:
+        u.ShowWindow(hwnd, 7)   # SW_SHOWMINNOACTIVE
+    _odagi_koru(onceki, 0.1)
+    baslik = pencere._baslik(hwnd)
     if baslik.lower() in _SPOTIFY_BOS:
         return False, f"Spotify'da {sorgu} aradım ama çalmaya başlamadı."
     return True, f"Çalıyorum: {baslik.replace(' - ', ', ', 1)}."
@@ -310,11 +270,130 @@ def discord(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, st
                   ("sagir", True): "Sağırlaştırdım.", ("sagir", False): "Sağırlaştırmayı kaldırdım."}[hangi, kapali_olsun]
 
 
-# spotify_cal henüz bağlı DEĞİL (2026-12-17): Spotify başka pencerenin altında kalınca arama
-# sonuçlarını güncellemiyor, aramaya bazen fazladan harf düşüyor (kullanıcı oyundayken tuşları
-# olabilir). Kullanıcı oyunda değilken denenip düzeltilecek.
-EYLEMLER = {"hava": hava, "discord": discord}
-BILGI_VEREN = {"hava", "discord"}
+# ---- WhatsApp: adı söylenen kişinin sohbetini aç (arkadan, pencere öne gelmeden) ----
+# Arama kutusuna yazılır (UI Automation ValuePattern), sonuçlardan adı en iyi eşleşen satıra
+# "tıklanır" (LegacyIAccessible varsayılan eylemi). Yanlış kişiye gitme riskine karşı: eşleşme zayıfsa
+# ya da iki aday çok yakınsa açılmaz; bu komutta "gönder" denmiş olsa bile main göndermez (sohbet
+# değişti, kullanıcı önce kime yazıldığını duysun). Kişi adları yalnızca bellekte/ekranda; loga yazılmaz.
+
+KISI_ESIGI = 85        # adın eşleşme puanı (rapidfuzz WRatio)
+sohbet_degisti = False  # main: bu komutta sohbet_ac başarılı olduysa gönder bekletilir
+
+
+def _ilk_yazi(satir) -> str:
+    import uiautomation as auto
+    return next((x.Name for x, _ in auto.WalkControl(satir, maxDepth=6)
+                 if x.ControlTypeName == "TextControl" and (x.Name or "").strip()), "")
+
+
+def _mesaj_kutusu(hepsi):
+    return next((c for c, t, ad in hepsi if t == "EditControl" and re.search(r"sohbetine|mesaj yaz|type a message", ad, re.I)), None)
+
+
+def _arkadan_tikla(eleman, ornek) -> bool:
+    """Elemanın ortasına, pencere öne gelmeden fare tıklaması gönderir (Chromium/WebView2 çizim
+    penceresine PostMessage). UIA'nın "varsayılan eylem"i WhatsApp'ın sohbet satırını açmıyor
+    (2026-12-17). ornek: aynı sayfadaki herhangi bir eleman (çizen pencereyi bulmak için)."""
+    from . import klavye
+    u = ctypes.windll.user32
+    cizen = klavye._cizen_pencere(ornek)
+    if not cizen or eleman.IsOffscreen:
+        return False
+    hedef = u.FindWindowExW(cizen, 0, "Chrome_RenderWidgetHostHWND", None) or cizen
+    r = eleman.BoundingRectangle
+    nokta = ctypes.wintypes.POINT((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+    u.ScreenToClient(hedef, ctypes.byref(nokta))
+    alan = ctypes.wintypes.RECT()
+    u.GetClientRect(hedef, ctypes.byref(alan))
+    if not (0 <= nokta.x < alan.right and 0 <= nokta.y < alan.bottom):
+        return False  # satır pencerenin görünen alanında değil
+    lp = (nokta.y << 16) | (nokta.x & 0xFFFF)
+    u.PostMessageW(hedef, 0x0200, 0, lp)  # WM_MOUSEMOVE
+    u.PostMessageW(hedef, 0x0201, 1, lp)  # WM_LBUTTONDOWN
+    time.sleep(0.05)
+    u.PostMessageW(hedef, 0x0202, 0, lp)  # WM_LBUTTONUP
+    return True
+
+
+def sohbet_ac(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, str]:
+    """hedef: kişi ya da grup adı ("Ali"). WhatsApp'ta o sohbeti açar; yazmaz, göndermez."""
+    global sohbet_degisti
+    import uiautomation as auto
+    from rapidfuzz import fuzz
+    from . import klavye
+    ad = re.sub(r"['’](?:[aeıioöuü]|y[aeıioöuü]|n[ıiuü]n|[ıiuü]n|d[ae]|t[ae])$", "", hedef.strip())
+    if not ad:
+        return False, "Kime yazayım?"
+    bulunan = eylemler._pencere_bul("whatsapp", tepsi=True)
+    if not bulunan:
+        return False, "WhatsApp açık değil."
+    hwnd = bulunan[0].hwnd
+    with klavye._uia(), klavye._Arkadan(hwnd):
+        hepsi = _elemanlar(hwnd)
+        kutu = _mesaj_kutusu(hepsi)
+        onceki_kutu = kutu.Name if kutu else ""
+        # arama kutusu: mesaj kutusu olmayan yazma kutusu (içinde yazı varken adı boş görünüyor)
+        ara = next((c for c, t, n in hepsi if t == "EditControl"
+                    and not re.search(r"sohbetine|mesaj yaz|type a message", n, re.I)), None)
+        if not ara:
+            return False, "WhatsApp'ın arama kutusunu bulamadım."
+        arama = ara.GetPattern(auto.PatternId.ValuePattern)
+        try:
+            arama.SetValue(ad)
+            adaylar = []
+            for _ in range(15):  # sonuçlar gelsin
+                time.sleep(0.3)
+                tablo = next((c for c, t, n in _elemanlar(hwnd) if t == "DataGridControl"
+                              and re.match(r"arama|search", n, re.I)), None)
+                if tablo:
+                    adaylar = [(satir, _ilk_yazi(satir)) for satir in tablo.GetChildren()]
+                    if any(isim for _, isim in adaylar):
+                        break
+            # "@" gibi tek karakterlik ya da harfsiz yazılar aday değil (WRatio kısa adlara yüksek puan verir)
+            adaylar = [(satir, isim) for satir, isim in adaylar
+                       if len(isim.strip()) >= 2 and re.search(r"\w", isim) and len(isim) * 2 >= len(ad)]
+            puanli = sorted(((fuzz.WRatio(ad.lower(), isim.lower()), isim, satir) for satir, isim in adaylar),
+                            key=lambda x: -x[0])
+            # aynı kişi birden çok satırda görünebilir (sohbet + mesaj sonucu): tekil adlar
+            tekil = []
+            for puan, isim, satir in puanli:
+                if isim not in [i for _, i, _ in tekil]:
+                    tekil.append((puan, isim, satir))
+            if not tekil or tekil[0][0] < KISI_ESIGI:
+                return False, f"WhatsApp'ta {ad} adında bir sohbet bulamadım."
+            if len(tekil) > 1 and tekil[1][0] >= KISI_ESIGI and tekil[0][0] - tekil[1][0] < 5:
+                return False, f"Birden fazla {ad} var: {tekil[0][1]} ve {tekil[1][1]}. Hangisi?"
+            _, isim, satir = tekil[0]
+            acildi = False
+            if _arkadan_tikla(satir, ara):
+                for _ in range(15):
+                    time.sleep(0.3)
+                    kutu = _mesaj_kutusu(_elemanlar(hwnd, 30))
+                    # mesaj kutusunun adı "<isim> sohbetine bir mesaj yazın": doğru kişi mi, kesin bil
+                    if kutu and kutu.Name.startswith(isim + " "):
+                        acildi = True
+                        break
+        finally:
+            try:
+                arama.SetValue("")  # arama kutusunu temizle
+            except Exception:
+                pass
+        if not acildi:
+            return False, f"{isim} sohbetini açamadım."
+        # Arkadan tıklamayla açılan sohbette imleç mesaj kutusunda görünse de yazı düşmüyor:
+        # kutuya da bir kez tıklanınca sonraki "yaz" çalışıyor (2026-12-17, kendi sohbetinde denendi)
+        time.sleep(0.3)
+        kutu = _mesaj_kutusu(_elemanlar(hwnd, 30))
+        if kutu:
+            _arkadan_tikla(kutu, kutu)
+            time.sleep(0.2)
+    sohbet_degisti = True
+    gunluk.kaydet("sohbet_ac: acildi")  # ad loga yazılmaz
+    return True, f"{isim} sohbetini açtım."
+
+
+EYLEMLER = {"hava": hava, "spotify_cal": spotify_cal, "discord": discord, "sohbet_ac": sohbet_ac}
+BILGI_VEREN = {"hava", "spotify_cal", "discord", "sohbet_ac"}
 
 eylemler.EYLEMLER.update(EYLEMLER)
 eylemler.BILGI_VEREN |= BILGI_VEREN

@@ -107,6 +107,15 @@ Kullanabileceğin eylemler (her adımın eylemi):
   konum biliniyorsa doldur. "Son indirdiğim dosyayı aç" -> hedef boş, konum "indirilenler".
 - dosya_ara: dosyanın nerede olduğunu bulur ve klasörünü gösterir ("... dosyası nerede", "bul").
   hedef/deger/konum dosya_ac gibi.
+- sohbet_ac: WhatsApp'ta bir KİŞİNİN ya da grubun sohbetini açar. hedef = kişi adı, eksiz ve söylendiği
+  gibi ("Ali'ye yaz" -> "Ali", "annemle olan sohbeti aç" -> "Annem"). "X'e ... yaz / mesaj at" ve X bir
+  uygulama değil bir kişiyse: önce sohbet_ac(X), sonra yaz (hedef "whatsapp"); "gönder" de dendiyse
+  gonder'i de ekle (Jarvis kişiyi doğrulatmak için o komutta göndermez, kendisi söyler).
+  Kişi adı söylenmeden "WhatsApp'a ... yaz" denirse sohbet_ac EKLEME (açık sohbete yazılır).
+- spotify_cal: Spotify'da şarkı, sanatçı, albüm ya da çalma listesi arar ve en üstteki sonucu çalar.
+  hedef = aranacak ad, söylendiği gibi ("Spotify'da Tarkan çal" -> "Tarkan", "Duman'dan Bu Akşam'ı
+  aç" -> "Duman Bu Akşam", "biraz rock müzik çal" -> "rock"). Belli bir şey söylenmeden "müziği
+  başlat/devam ettir" denirse spotify_cal değil medya kullan.
 - discord: Discord'da kendi mikrofonunu ve kulaklığını yönetir. deger = "sustur" ("mikrofonumu
   kapat", "sesimi kapat", "beni sustur"), "konuş" ("mikrofonumu aç", "susturmayı kaldır"),
   "sağırlaştır" ("kulaklığımı kapat", "kimseyi duymayayım"), "duy" ("sağırlaştırmayı kaldır").
