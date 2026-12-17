@@ -74,11 +74,26 @@ def _basliklar(metin: str) -> list[str]:
 def _parcala(metin: str) -> list[str]:
     parcalar: list[str] = []
     for bolum in re.split(r"\n(?=## )", metin):
-        if parcalar and len(parcalar[-1]) + len(bolum) < PARCA_SINIRI:
-            parcalar[-1] += "\n" + bolum
-        else:
-            parcalar.append(bolum)
+        # Tek bölüm sınırdan uzunsa satır sınırlarından da bölünür: ~4 KB üstü tek parça sessizce
+        # yazılmıyordu (2026-12-17, 4,1 KB'lık "Durum" bölümü)
+        for satirlar in _satirdan_bol(bolum):
+            if parcalar and len(parcalar[-1]) + len(satirlar) < PARCA_SINIRI:
+                parcalar[-1] += "\n" + satirlar
+            else:
+                parcalar.append(satirlar)
     return parcalar
+
+
+def _satirdan_bol(bolum: str) -> list[str]:
+    if len(bolum) < PARCA_SINIRI:
+        return [bolum]
+    out: list[str] = []
+    for satir in bolum.split("\n"):
+        if out and len(out[-1]) + len(satir) + 1 < PARCA_SINIRI:
+            out[-1] += "\n" + satir
+        else:
+            out.append(satir)
+    return out
 
 
 def _ham_yaz(yol: str, metin: str) -> None:
