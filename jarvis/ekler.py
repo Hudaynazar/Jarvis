@@ -4,6 +4,7 @@ import ctypes
 import ctypes.wintypes
 import json
 import re
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -146,18 +147,102 @@ def _elemanlar(hwnd: int, derinlik: int = 40) -> list:
 
 _SPOTIFY_BOS = ("spotify", "spotify free", "spotify premium")  # çalmıyorken pencere başlığı
 _CAL = ("Çal", "Play")
-_son_sorgu = ""
+_DURAKLAT = ("Duraklat", "Pause")  # o sonuç şu an çalıyorsa düğmesi buna döner
 
 
-def _sonuc_dugmeleri(hwnd: int) -> list:
-    """Arama sonuçlarındaki çal düğmeleri, sırayla (ilki en iyi sonuç). Sonuçlar "Arama sonuçlarını
-    filtrele" listesinden sonra gelir; öncesindeki "Çal" alttaki çalarınki."""
+def _duz(metin: str) -> str:
+    return " ".join(metin.replace("+", " ").lower().split())  # Spotify boşlukları "+" gösteriyor
+
+
+def _arama_sayfasi(hwnd: int, sorgu: str) -> tuple[bool, list]:
+    """(arama kutusunda bu söz mü yazıyor, sonuçların çal/duraklat düğmeleri; ilki çalınacak olan).
+    Sonuçlar "Arama sonuçlarını filtrele" listesinden sonra gelir; öncesindeki "Çal" alttaki
+    çalarınki. Sayfa adı ölçüt olamıyor: şarkı çalarken aranan söz yerine şarkının adı yazıyor."""
+    import uiautomation as auto
     hepsi = _elemanlar(hwnd)
+    uyuyor = False
+    for c, t, _ in hepsi:
+        if t in ("EditControl", "ComboBoxControl") and not uyuyor:
+            try:
+                uyuyor = _duz(c.GetPattern(auto.PatternId.ValuePattern).Value) == _duz(sorgu)
+            except Exception:
+                pass  # değeri okunamayan kutu
     i = next((i for i, (_, t, ad) in enumerate(hepsi)
               if t == "ListControl" and ("filtre" in ad.lower() or "filter" in ad.lower())), None)
     if i is None:
-        return []
-    return [(c, ad) for c, t, ad in hepsi[i:] if t == "ButtonControl" and ad.split(":")[0] in _CAL]
+        return uyuyor, []
+    sira = [j for j in range(i, len(hepsi)) if hepsi[j][1] == "ButtonControl"
+            and hepsi[j][2].split(":")[0] in _CAL + _DURAKLAT]
+    sonuclar = [(hepsi[j][0], hepsi[j][2]) for j in sira]
+    # "Sezen Aksu" denince en üstte başkasının aynı adlı şarkısı çıkabiliyor; ikinci sıradaki
+    # SANATÇININ adı aranan sözle birebir aynıysa o çalınır.
+    if len(sira) > 1 and _duz(sonuclar[1][1].partition(":")[2]) == _duz(sorgu):
+        satir = hepsi[sira[1]:sira[2] if len(sira) > 2 else None]
+        if any(ad in ("Sanatçı", "Artist") for _, _, ad in satir):
+            sonuclar.insert(0, sonuclar.pop(1))
+    return uyuyor, sonuclar
+
+
+def _spotify_ara(sorgu: str, acik: bool) -> None:
+    """Aramayı Spotify'da açar. Spotify kapalıysa "altta kalsan da çiz" ayarıyla başlatır: başka bir
+    pencerenin (oyun, film) tamamen altında açılınca sayfasını hiç yüklemiyordu (2026-12-18)."""
+    import os
+    import subprocess
+    adres = "spotify:search:" + urllib.parse.quote(sorgu)
+    takma_ad = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WindowsApps\Spotify.exe")  # mağaza sürümü
+    if not acik and os.path.lexists(takma_ad):
+        try:
+            subprocess.Popen([takma_ad, "--disable-features=CalculateNativeWinOcclusion", "--uri=" + adres],
+                             creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+            return
+        except OSError as hata:
+            gunluk.hata("spotify baslatma", hata)
+    os.startfile(adres)
+
+
+def _sonucu_bekle(hwnd: int | None, sorgu: str, eski: list, sure: float):
+    """Aranan sözün sonuçları gelince (pencere, ilk düğme, adı); gelmezse (pencere, None, "").
+    Arama kutusu hemen değişiyor, sonuçlar ~1,5 sn sonra. Yeni arama öncekiyle AYNI sonuçları
+    verebilir (aynı şarkı tekrar istenince): yalnızca "sonuçlar değişti mi" diye bakmak 20 sn
+    bekleyip başarısız oluyordu (2026-12-18)."""
+    from . import klavye
+    basladi = time.monotonic()
+    uydu = None  # arama kutusunun aranan söze döndüğü an
+    ust = None
+    try:
+        while time.monotonic() - basladi < sure:
+            time.sleep(0.2)
+            if not hwnd or not ctypes.windll.user32.IsWindow(hwnd):  # açılışta pencere değişebiliyor
+                hwnd = _program_penceresi("spotify")
+            if not hwnd:
+                continue
+            uyuyor, sonuclar = _arama_sayfasi(hwnd, sorgu)
+            simdi = time.monotonic()
+            if uyuyor and uydu is None:
+                uydu = simdi
+            if uydu is None and not ust and simdi - basladi > 6:
+                # Örtülü açıldığı için sayfası hiç yüklenmemiş olabilir: odağı almadan kısa süre üste al
+                gunluk.kaydet("spotify_cal: arama yansimadi, uste alindi")
+                try:
+                    ust = _UsteAl(hwnd).__enter__()
+                except klavye.ArkadanOlmaz:  # tam ekran oyunla aynı ekranda: oyunun üstüne çıkma
+                    return hwnd, None, ""
+                _spotify_ara(sorgu, True)
+            if not sonuclar:
+                continue
+            degisti = [ad for _, ad in sonuclar[:4]] != eski
+            if uydu is not None:
+                hazir = degisti or simdi - uydu > 2.5
+            else:  # arama kutusu okunamıyorsa (Spotify değişirse) eski ölçüt
+                hazir = degisti and simdi - basladi > 9
+            if hazir:
+                time.sleep(0.3)  # liste tam otursun
+                dugme, ad = (_arama_sayfasi(hwnd, sorgu)[1] or sonuclar)[0]
+                return hwnd, dugme, ad
+    finally:
+        if ust:
+            ust.__exit__(None, None, None)
+    return hwnd, None, ""
 
 
 def _odagi_koru(onceki: int, sure: float) -> None:
@@ -176,8 +261,6 @@ def _odagi_koru(onceki: int, sure: float) -> None:
 
 def spotify_cal(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, str]:
     """hedef: şarkı, sanatçı ya da çalma listesi adı. Spotify'da arar, en üstteki sonucu çalar."""
-    global _son_sorgu
-    import os
     import uiautomation as auto
     from . import klavye, pencere
     sorgu = " ".join(hedef.split())
@@ -191,43 +274,52 @@ def spotify_cal(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool
     acikti = hwnd is not None
     gizliydi = acikti and not u.IsWindowVisible(hwnd)
     kucuktu = acikti and bool(u.IsIconic(hwnd))
-    with klavye._uia():
-        eski = [ad for _, ad in _sonuc_dugmeleri(hwnd)[:4]] if acikti else []
-        try:
-            os.startfile("spotify:search:" + urllib.parse.quote(sorgu))  # Spotify kapalıysa açar
-        except OSError:
-            return False, "Spotify yüklü değil gibi."
-        _odagi_koru(onceki, 1.5 if acikti else 6.0)
-        dugme = None
-        for _ in range(40 if not acikti else 20):  # sonuçlar gelsin (eski aramanın düğmesine basılmasın)
-            time.sleep(0.5)
-            hwnd = hwnd or _program_penceresi("spotify")
-            if not hwnd:
-                continue
-            sonuclar = _sonuc_dugmeleri(hwnd)
-            if sonuclar and (sorgu.lower() == _son_sorgu or [ad for _, ad in sonuclar[:4]] != eski):
-                time.sleep(0.4)  # liste tam otursun
-                dugme = (_sonuc_dugmeleri(hwnd) or sonuclar)[0][0]
-                break
-        _odagi_koru(onceki, 0.1)
-        if not dugme:
-            return False, f"Spotify'da {sorgu} için çalınacak bir şey bulamadım."
-        _son_sorgu = sorgu.lower()
-        onceki_baslik = pencere._baslik(hwnd)
-        dugme.GetPattern(auto.PatternId.InvokePattern).Invoke()
+
+    def basliyor() -> bool:
+        """Düğmeye basıldıktan sonra yeni şarkı başladı mı (başlık değişti ya da düğme "Duraklat" oldu)."""
         for _ in range(12):
-            time.sleep(0.4)
+            time.sleep(0.25)
             baslik = pencere._baslik(hwnd)
             if baslik.lower() not in _SPOTIFY_BOS and baslik != onceki_baslik:
-                break
+                return True
+        sonuclar = _arama_sayfasi(hwnd, sorgu)[1]
+        return bool(sonuclar) and sonuclar[0][1].split(":")[0] in _DURAKLAT
+
+    with klavye._uia():
+        eski = [ad for _, ad in _arama_sayfasi(hwnd, sorgu)[1][:4]] if acikti else []
+        try:
+            _spotify_ara(sorgu, acikti)
+        except OSError:
+            gunluk.kaydet("spotify_cal: adres acilamadi")
+            return False, "Spotify yüklü değil gibi."
+        threading.Thread(target=_odagi_koru, args=(onceki, 1.5 if acikti else 8.0), daemon=True).start()
+        hwnd, dugme, ad = _sonucu_bekle(hwnd, sorgu, eski, 12 if acikti else 30)
+        if dugme and ad.split(":")[0] not in _DURAKLAT:  # "Duraklat" ise istenen zaten çalıyor, dokunma
+            onceki_baslik = pencere._baslik(hwnd)
+            dugme.GetPattern(auto.PatternId.InvokePattern).Invoke()
+            caliyor = basliyor()
+            if not caliyor:  # yeni açılan Spotify ilk basışı kaçırabiliyor; düğme hâlâ "Çal" ise yeniden bas
+                gunluk.kaydet("spotify_cal: baslamadi, yeniden basildi")
+                sonuclar = _arama_sayfasi(hwnd, sorgu)[1]
+                if sonuclar and sonuclar[0][1].split(":")[0] in _CAL:
+                    sonuclar[0][0].GetPattern(auto.PatternId.InvokePattern).Invoke()
+                    caliyor = basliyor()
+        else:
+            caliyor = dugme is not None
     if gizliydi:
         u.ShowWindow(hwnd, 0)   # tepsiye geri
     elif kucuktu:
         u.ShowWindow(hwnd, 7)   # SW_SHOWMINNOACTIVE
     _odagi_koru(onceki, 0.1)
+    if not dugme:
+        gunluk.kaydet("spotify_cal: " + ("sonuc gelmedi" if hwnd else "pencere yok"))
+        return False, f"Spotify'da {sorgu} için çalınacak bir şey bulamadım."
+    if not caliyor:
+        gunluk.kaydet("spotify_cal: calmadi")
+        return False, f"Spotify'da {sorgu} aradım ama çalmaya başlamadı."
     baslik = pencere._baslik(hwnd)
     if baslik.lower() in _SPOTIFY_BOS:
-        return False, f"Spotify'da {sorgu} aradım ama çalmaya başlamadı."
+        return True, f"{sorgu} çalıyor."
     return True, f"Çalıyorum: {baslik.replace(' - ', ', ', 1)}."
 
 
