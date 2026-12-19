@@ -50,6 +50,7 @@ def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tu
     if plan:
         sureler["yerel"] = time.perf_counter() - t
         gunluk.kaydet("yerel komut")
+    ses.baglan()  # cevap hazır olduğunda ses bağlantısı da hazır olsun
     try:
         plan = plan or beyin.dusun(wav=wav, metin=metin)
     except Exception as hata:
@@ -63,6 +64,7 @@ def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tu
     print(f"📝 {'Yerel plan' if 'yerel' in sureler else 'Plan'}: {plan.duyulan!r} -> " + " | ".join(
         f"{a.eylem}({', '.join(x for x in (a.hedef, a.konum, a.deger) if x)})" for a in plan.adimlar))
 
+    ses.baglan()  # düşünmek uzun sürdüyse tazele (tazeyse bir şey yapmaz)
     t = time.perf_counter()
     sohbet_var = any(a.eylem == "sohbet" for a in plan.adimlar)
     sonuclar: list[tuple[bool, str, bool]] = []
@@ -167,6 +169,7 @@ def ses_modu(beyin: Beyin) -> None:
             tepsi = Tepsi(lambda: simdiki["kulak"], lambda: (gunluk.kaydet("kapandi (tepsi)"), os._exit(0)))
         except Exception as hata:
             print(f"(tepsi simgesi açılamadı: {hata})")
+    ses.baglan()
     ses.hazirla(KARSILAMA + ONAYLAR + [ANLAYAMADIM])
     yerel.yukle()
     kulak = simdiki["kulak"] = Kulak()
