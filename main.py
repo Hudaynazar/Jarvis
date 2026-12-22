@@ -8,17 +8,34 @@ Konuşmalar yalnızca ekrana yazılır; ses kayıtları ve cevaplar diske kayded
 """
 import os
 import random
+import re
 import sys
 import threading
 import time
 
-from jarvis import config, ekler, eylemler, gunluk, ses, yerel, yetenekler
+from jarvis import config, ekler, ekran, eylemler, gunluk, ses, yerel, yetenekler
 from jarvis.beyin import Beyin
 
 KARSILAMA = ["Ne oldu?", "Efendim?"]
 ONAYLAR = ["Tamam.", "Hemen.", "Tamamdır."]  # HIZLI_ONAY: başarılı eylemde anında söylenir
 YAPAMIYORUM = "Bunu henüz yapamıyorum."
+YAZMADIM = "Ekranda gördüğümü kendiliğimden bir yere yazmam. İstiyorsan ne yazacağımı söyle."
 ANLAYAMADIM = "Anlayamadım, tekrar söyler misin?"
+
+
+# Ekrandan okunan bir şey bağlamdayken bu eylemler, kullanıcı o sözü kendisi söylemediyse yapılmaz:
+# ekrandaki yazı (hata mesajı, kötü niyetli bir sayfa) Jarvis'e bir yere yazdırıp gönderemesin (2026-12-22)
+EKRAN_SONRASI = {
+    "yaz": r"\byaz|\bde\b|söyle|cevap ver|mesaj|yapıştır",
+    "gonder": r"gönder|yolla|ilet|\bat\b|enter",
+    "claude_gorev": r"claude|klod|cloud",
+    "not_al": r"\bnot|yaz|aklımda",
+}
+
+
+def _ekrandan_gelmis(adim, duyulan: str) -> bool:
+    kalip = EKRAN_SONRASI.get(adim.eylem)
+    return bool(kalip) and not re.search(kalip, duyulan.lower())
 
 
 ACAN = {"uygulama_ac", "klasor_ac", "dosya_ac"}
@@ -67,6 +84,7 @@ def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tu
     ses.baglan()  # düşünmek uzun sürdüyse tazele (tazeyse bir şey yapmaz)
     t = time.perf_counter()
     sohbet_var = any(a.eylem == "sohbet" for a in plan.adimlar)
+    ekran_baglamda = beyin.ekran_baglamda()
     sonuclar: list[tuple[bool, str, bool]] = []
     sohbet_acilamadi = False  # (başarılı, ajanın mesajı, gerçek mesaj söylensin mi)
     onceki = None
@@ -78,6 +96,13 @@ def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tu
             print(f"(bilinmeyen eylem: {adim.eylem})")
             gunluk.kaydet(f"bilinmeyen eylem {adim.eylem}")
             sonuclar.append((False, YAPAMIYORUM, True))
+            continue
+        if ekran_baglamda and _ekrandan_gelmis(adim, plan.duyulan):
+            gunluk.kaydet(f"ekran sonrasi {adim.eylem} engellendi")
+            if adim.eylem != "gonder":
+                sonuclar.append((False, YAZMADIM, True))
+            elif not sonuclar or sonuclar[-1][0]:
+                sonuclar.append((True, "Göndermedim, istersen 'gönder' de.", True))
             continue
         if adim.eylem in ("yaz", "gonder") and sohbet_acilamadi:
             continue  # kişinin sohbeti açılamadı: açık olan BAŞKA sohbete yazma/gönderme (2026-12-17)
@@ -115,7 +140,8 @@ def isle(beyin: Beyin, wav: bytes | None = None, metin: str | None = None) -> tu
     else:
         # birden çok adım, en az biri başarısız ya da bilgi veriyor: her adımın gerçek sonucu
         cevap = " ".join(m for _, m, _ in sonuclar)
-    beyin.hatirla(plan.duyulan, cevap)
+    beyin.hatirla(plan.duyulan, cevap, ekrandan=any(a.eylem == "ekran_bak" for a in plan.adimlar)
+                   or (ekran_baglamda and not sonuclar))  # ekranla ilgili sohbet sürüyor
     return cevap, sureler
 
 
@@ -149,7 +175,7 @@ def sureleri_yaz(sureler: dict, baslangic: float) -> None:
 
 def yazi_modu(beyin: Beyin) -> None:
     yetenekler.BILDIR = bildir
-    ses.hazirla(ONAYLAR + [ANLAYAMADIM])
+    ses.hazirla(ONAYLAR + [ANLAYAMADIM, ekran.BAKIYORUM])
     print("Yazı modu. Çıkmak için boş satır.")
     while metin := input("\nSen: ").strip():
         t = time.perf_counter()
@@ -170,7 +196,7 @@ def ses_modu(beyin: Beyin) -> None:
         except Exception as hata:
             print(f"(tepsi simgesi açılamadı: {hata})")
     ses.baglan()
-    ses.hazirla(KARSILAMA + ONAYLAR + [ANLAYAMADIM])
+    ses.hazirla(KARSILAMA + ONAYLAR + [ANLAYAMADIM, ekran.BAKIYORUM])
     yerel.yukle()
     kulak = simdiki["kulak"] = Kulak()
     yerel.ingilizce_model_ver(kulak.vosk)  # uygulama adlarını duymak için ("Spotify'ı aç")
@@ -255,6 +281,7 @@ if __name__ == "__main__":
     gunluk.kaydet(f"basladi ({'yazi' if '--yazi' in sys.argv else 'ses'} modu)")
     beyin = Beyin()
     eylemler.SECICI = beyin.klasor_sec  # belirsiz klasör adlarında birkaç adayı Gemini'ye sor
+    ekran.SORAN = beyin.ekrana_bak
     try:
         yazi_modu(beyin) if "--yazi" in sys.argv else ses_modu(beyin)
     except KeyboardInterrupt:

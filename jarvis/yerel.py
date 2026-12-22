@@ -112,6 +112,7 @@ KURALLAR: list[tuple[str, object]] = [
     (r"(?:sonraki şarkı(?:ya geç)?|sonraki şark[ıi](?:yı|ye|ya) geç|şarkıyı geç|sonraki şarkıyı aç)",
      lambda m: [_adim("medya", deger="sonraki")]),
     (r"(?:önceki şarkı(?:ya (?:geç|dön))?|önceki şarkıyı aç)", lambda m: [_adim("medya", deger="önceki")]),
+    (r"ekran(?:ıma|a) bak|ekran(?:da|ımda) ne (?:var|yazıyor|görüyorsun)", lambda m: [_adim("ekran_bak", hedef=m[0])]),
     (r"saat kaç", lambda m: [_adim("saat")]),
     (r"(?:bugün |şu an )?(?:hava|havalar) (?:nasıl|durumu(?: nasıl)?)|hava durumu(?: nasıl)?",
      lambda m: [_adim("hava", deger="şimdi")]),

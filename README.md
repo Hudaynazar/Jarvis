@@ -84,6 +84,9 @@ Model bulunamadı hatası alırsan `.venv\Scripts\python modeller.py` ile listey
     verilir. Spotify kapalıysa açar, tepsideyse çaldıktan sonra tepsiye geri koyar.
   - Discord: "mikrofonumu kapat/aç", "sağırlaştır". Discord'un kendi düğmelerine arkadan basılır
     (kısayol tanımlamak gerekmez; Discord tepsideyken de, oyun açıkken de öne gelmez).
+  - Ekrana bakma: "ekranıma bak", "ekranda ne yazıyor", "bu hata ne demek", "şu yazıyı çevir", "ikinci monitöre
+    bak". Öndeki pencerenin (ya da söylenen monitörün) görüntüsüne bakıp sesli cevap verir. Ekranda gördüğü
+    bir şeyi, sen "yaz" ya da "gönder" demedikçe hiçbir yere yazmaz/göndermez. Kapatmak için `EKRANA_BAK=0`.
   - Google/YouTube araması, saat, sohbet.
 - Tepsi simgesi (sağ altta): mavi dinliyor, yeşil seni kaydediyor, sarı düşünüyor, mor konuşuyor, gri duraklatıldı.
   Sağ tık: Duraklat/Sürdür, Windows açılışında başlat, Çıkış.
@@ -101,6 +104,8 @@ Model bulunamadı hatası alırsan `.venv\Scripts\python modeller.py` ile listey
     kod satırı). Söylediklerin, cevaplar, dosya/pencere/uygulama adları ve hata mesajlarının metni yazılmaz. `LOG=0` kapatır.
   - Yalnızca "not al" dediğinde, notun metni Obsidian kasana.
   - Claude'a verdiğin işlerin çıktı dosyaları `Belgeler\Jarvis Claude` klasörüne.
+- Ekran görüntüsü yalnızca ekrana bakmasını istediğinde alınır, diske yazılmaz ve Gemini'ye gönderilir. Ücretsiz
+  katmanda Google bunu da ürünlerini geliştirmek için kullanabilir: önünde şifre, banka ya da özel bir yazışma varken isteme.
 - Dosya adları Gemini'ye gönderilmez (dosya eşleştirmesi bilgisayarında yapılır).
 - Komut sesi, açık pencere başlıkları ve yüklü uygulama adları her komutta Gemini'ye gönderilir. Başlıkları göndermek
   istemezsen `PENCERE_BASLIKLARI=0` (yalnızca program adları gider). Gemini ücretsiz katmanında Google bu verileri

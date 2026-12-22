@@ -66,7 +66,10 @@ powershell -ExecutionPolicy Bypass -File .\kurulum.ps1   # kurulum (tekrar çal�
   ve sonraki "Jarvis" kaçar (2026-12-15'te yanıltıcı test sonucu verdi). Sentetik "Jarvis, son ..."
   cümlesi hiç uyandırmıyor; bu sentetik sese özgü, başka cümle kullan.
 - Test sırasında bilgisayarda gerçekten bir şey açılıp kapanmasın diye `eylemler.uygula`'yı
-  sahte bir fonksiyonla değiştir.
+  sahte bir fonksiyonla değiştir. `main.isle`'yi çağıran HER testte bu zorunlu, plan ne beklenirse
+  beklensin: 2026-12-22'de "zararsız" bir soru testinde Gemini `yaz` planladı ve kullanıcının açık
+  dosyasına yazı düştü. `gunluk.kaydet`'i de değiştir ki testler gerçek `log/`'a karışmasın.
+- Kullanıcının gerçek ekranını testte Gemini'ye gönderme: `ekran._goruntu`'yü örnek resimle değiştir.
 - Her iş bitince kullanıcıya denemesi için başlatma komutunu ver (`.venv\Scripts\python main.py`).
 - Değişiklik doğrulanınca commit at (mesaj Türkçe). Kullanıcı gerçek mikrofonla denemeden
   "çalışıyor" deme; "sentetik testte çalıştı" de.
@@ -80,4 +83,5 @@ powershell -ExecutionPolicy Bypass -File .\kurulum.ps1   # kurulum (tekrar çal�
 `jarvis/yerel.py` sık komutları Vosk Türkçe ile internetsiz anlama ·
 `jarvis/klavye.py` uygulamaların yazma kutusuna yazma (UI Automation + SendInput) ·
 `jarvis/ekler.py` hava durumu, Spotify'da çal, Discord sustur, WhatsApp'ta kişinin sohbetini aç ·
+`jarvis/ekran.py` ekrana bakma (yalnızca istenince, görüntü bellekte) ·
 `jarvis/tepsi.py` tepsi simgesi, açılışta başlatma · `jarvis/gunluk.py` teknik log · `jarvis/config.py` `.env`
