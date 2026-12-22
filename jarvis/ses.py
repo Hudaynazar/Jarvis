@@ -233,7 +233,9 @@ async def _mp3_parcalari(metin: str):
     """Varsa hazır bağlantıdan, yoksa ya da ses gelmeden bozulursa kütüphaneyle yeni bağlantıdan."""
     global _hazir
     gelecek, _hazir = _hazir, None
+    neden = "yok"  # hazır bağlantı neden kullanılamadı (teknik log için)
     if gelecek is not None:
+        neden = "eski ya da kapali"
         verildi = saglam = False
         try:
             _, ws, ani = await gelecek
@@ -242,9 +244,10 @@ async def _mp3_parcalari(metin: str):
                     verildi = True
                     yield veri
                 saglam = True
-        except Exception:
+        except Exception as hata:
             if verildi:
                 raise
+            neden = type(hata).__name__
         finally:
             if saglam and _hazir is None:  # sonraki cümle için sakla
                 yeni = asyncio.get_running_loop().create_future()
@@ -254,6 +257,8 @@ async def _mp3_parcalari(metin: str):
                 asyncio.ensure_future(_birak(gelecek))
         if saglam:
             return
+    from . import gunluk
+    gunluk.kaydet(f"ses: hazir baglanti kullanilamadi ({neden})")
     async for parca in edge_tts.Communicate(metin, config.TTS_SES).stream():
         if parca["type"] == "audio":
             yield parca["data"]
