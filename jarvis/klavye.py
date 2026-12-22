@@ -14,6 +14,7 @@
 Güvenlik:
 - Arkadan yazma yalnızca sayfa içinde seçili kutu bir yazma kutusuysa (arama kutusu değilse) yapılır
   ve yazının kutuya düştüğü UI Automation ile geri okunarak doğrulanır.
+- Harfler bir kez gönderildiyse, düşmediği KESİN değilse ikinci yoldan tekrar yazılmaz (Gorulmedi).
 - Öne getirme yolunda her parçadan önce pencerenin hâlâ önde olduğu kontrol edilir.
 - Satır sonları boşluğa çevrilir: birçok uygulamada Enter mesajı gönderir.
 - Enter yalnızca ayrı bir "gönder" isteğiyle basılır.
@@ -137,6 +138,21 @@ _ATLA = re.compile(r"\b(ara|arat|search|find|bul|filtre|filter|terminal|komut)",
 _ONCELIK = re.compile(r"(mesaj|message|prompt|yaz|reply|yanıt|type|chat|sohbet|write)", re.I)
 
 
+# İçeriğini UI Automation'a hep boş gösteren kutular: VS Code editörü (Monaco) ve terminali (xterm)
+_OPAK = re.compile(r"native-edit-context|monaco|inputarea|xterm", re.I)
+
+
+def _opak(kutu) -> bool:
+    try:
+        return bool(_OPAK.search(kutu.ClassName or ""))
+    except Exception:
+        return False
+
+
+def _kac_kez(metin: str, kutu) -> int:
+    return " ".join(_deger(kutu).split()).count(metin)
+
+
 def _gorunur(c) -> tuple[bool, int]:
     try:
         r = c.BoundingRectangle
@@ -183,6 +199,7 @@ def kutuya_yaz(hwnd: int, metin: str) -> bool | None:
         odak = auto.GetFocusedControl()
         if not odak or odak.ProcessId not in surecler(pid):
             raise RuntimeError("yazma kutusuna odaklanamadım, yazmadım")
+        onceki = _kac_kez(metin, kutu)  # aynı yazı zaten varsa yenisiyle karışmasın
     # Her parçadan önce hâlâ doğru pencerede miyiz? (kullanıcı araya girip pencere değiştirebilir)
     for i in range(0, len(metin), 40):
         if not onde_mi(hwnd):
@@ -195,11 +212,13 @@ def kutuya_yaz(hwnd: int, metin: str) -> bool | None:
         time.sleep(0.01)
     # Yazı gerçekten kutuya düştü mü? (2026-12-17: WhatsApp'ta tuşlar gitti ama kutu boş kaldı, "Yazdım" denmişti)
     with _uia():
+        if _opak(kutu):
+            return None
         try:
             kutu.GetPattern(auto.PatternId.ValuePattern).Value
         except Exception:
             return None  # kutu içeriğini göstermiyor: doğrulanamaz
-        return _bekle(lambda: metin in " ".join(_deger(kutu).split()), 1.5)
+        return _bekle(lambda: _kac_kez(metin, kutu) > onceki, 1.5)
 
 
 def _utf16(metin: str) -> list[int]:
@@ -217,6 +236,8 @@ def enter_bas(hwnd: int) -> None:
         odak = auto.GetFocusedControl()
         if not odak or odak.ProcessId not in surecler(pid) or odak.ControlTypeName != "EditControl":
             raise RuntimeError("imleç bir yazma kutusunda değil")
+        if _opak(odak):
+            raise RuntimeError("burası bir mesaj kutusu değil, Enter'a basmadım")
     _gonder([_tus(vk=VK_RETURN), _tus(vk=VK_RETURN, bayrak=KEYEVENTF_KEYUP)])
 
 
@@ -224,6 +245,11 @@ def enter_bas(hwnd: int) -> None:
 
 class ArkadanOlmaz(Exception):
     """Bu pencerede arkadan yazılamıyor; öne getirerek denenebilir."""
+
+
+class Gorulmedi(Exception):
+    """Harfler gönderildi ama kutuda doğrulanamadı; düşmüş olabilir. Tekrar yazmak yazıyı ikiler
+    (2026-12-22: VS Code'da açık dosyaya aynı yazı iki kez düştü)."""
 
 
 WM_ACTIVATE, WM_SETFOCUS, WM_KILLFOCUS = 0x0006, 0x0007, 0x0008
@@ -365,11 +391,20 @@ def arkadan_yaz(hwnd: int, metin: str) -> str:
         with _Arkadan(hwnd) as arka:  # önce görünür yap: gizli pencerede kutu bulunamaz
             kutu, cizen = _secili_kutu(hwnd, arka)
             arka.etkinlestir(cizen)
+            opak, eski, onceki = _opak(kutu), _deger(kutu), _kac_kez(metin, kutu)
             for kod in _utf16(metin):
                 user32.PostMessageW(cizen, WM_CHAR, kod, 1)
-            yazildi = _bekle(lambda: metin in " ".join(_deger(kutu).split()), 2.0)
+            if opak:
+                time.sleep(0.3)  # harfler işlensin, sonra pencere eski haline dönsün
+                raise Gorulmedi("bu kutunun içi okunamıyor")
+            yazildi = _bekle(lambda: _kac_kez(metin, kutu) > onceki, 2.0)
+            # Düşmediği ancak kutu okunabiliyorsa (içinde yazı vardı ya da bir mesaj kutusu) ve hiç
+            # değişmediyse kesin; o zaman öne getirerek yeniden denemek güvenli.
+            dusmedi = _deger(kutu) == eski and bool(eski or _ONCELIK.search(kutu.Name or ""))
         if not yazildi:
-            raise ArkadanOlmaz("yazı kutuya düşmedi")
+            if dusmedi:
+                raise ArkadanOlmaz("yazı kutuya düşmedi")
+            raise Gorulmedi("yazı kutuda görünmedi")
         return kutu.Name or ""
 
 
@@ -379,6 +414,8 @@ def arkadan_enter(hwnd: int) -> None:
         tara = user32.MapVirtualKeyW(VK_RETURN, 0) << 16
         with _Arkadan(hwnd) as arka:
             kutu, cizen = _secili_kutu(hwnd, arka)
+            if _opak(kutu):  # düzenleyici/terminal: Enter mesaj göndermez, satır böler ya da komut çalıştırır
+                raise RuntimeError("burası bir mesaj kutusu değil, Enter'a basmadım")
             if not _deger(kutu):
                 raise RuntimeError("kutu boş, gönderecek bir şey yok")
             arka.etkinlestir(cizen)

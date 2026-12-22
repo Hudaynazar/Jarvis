@@ -353,6 +353,9 @@ def _one_getirmeden_olmaz(p, neden: str, ne: str) -> tuple[bool, str] | None:
     return None
 
 
+GOREMEDIM = "Yazdım ama kutunun içini göremiyorum, bir bakar mısın?"
+
+
 def yaz(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
     """deger: yazılacak metin. hedef: uygulama (boşsa öndeki pencere). Göndermez.
     Önce pencere öne gelmeden yazmayı dener (oyun oynarken de çalışsın diye)."""
@@ -371,6 +374,9 @@ def yaz(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
         gunluk.kaydet("yaz: arkadan")
         # "göndermedim" denmez: kullanıcı isteği (2026-12-16); gönderilince gonder zaten söylüyor
         return True, (f"{nereye} yazdım." if nereye else "Yazdım.")
+    except klavye.Gorulmedi:  # düşmüş olabilir: tekrar yazma, dürüstçe söyle
+        gunluk.kaydet("yaz: arkadan, dogrulanamadi")
+        return True, GOREMEDIM
     except klavye.ArkadanOlmaz as hata:
         if tepsideydi and "seçili bir yazma kutusu yok" in str(hata):
             # WhatsApp penceresi kapatılınca (tepsiye inince) açık sohbet de kapanıyor (2026-12-15)
@@ -391,8 +397,8 @@ def yaz(hedef: str, konum: str = "", deger: str = "") -> tuple[bool, str]:
     if dusti is False:
         gunluk.kaydet("yaz: one getirerek, kutuda gorunmedi")
         return False, f"{p.program} içine yazmaya çalıştım ama yazı kutuda görünmüyor."
-    gunluk.kaydet("yaz: one getirerek")
-    return True, "Yazdım."
+    gunluk.kaydet("yaz: one getirerek" + (", dogrulanamadi" if dusti is None else ""))
+    return True, GOREMEDIM if dusti is None else "Yazdım."
 
 
 def gonder(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, str]:
