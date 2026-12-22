@@ -184,11 +184,14 @@ def _arama_sayfasi(hwnd: int, sorgu: str) -> tuple[bool, list]:
 
 
 def _spotify_ara(sorgu: str, acik: bool) -> None:
-    """Aramayı Spotify'da açar. Spotify kapalıysa "altta kalsan da çiz" ayarıyla başlatır: başka bir
+    _spotify_ac("spotify:search:" + urllib.parse.quote(sorgu), acik)
+
+
+def _spotify_ac(adres: str, acik: bool) -> None:
+    """Adresi Spotify'da açar. Spotify kapalıysa "altta kalsan da çiz" ayarıyla başlatır: başka bir
     pencerenin (oyun, film) tamamen altında açılınca sayfasını hiç yüklemiyordu (2026-12-18)."""
     import os
     import subprocess
-    adres = "spotify:search:" + urllib.parse.quote(sorgu)
     takma_ad = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WindowsApps\Spotify.exe")  # mağaza sürümü
     if not acik and os.path.lexists(takma_ad):
         try:
@@ -259,18 +262,58 @@ def _odagi_koru(onceki: int, sure: float) -> None:
         time.sleep(0.03)
 
 
+# Belli bir şey istenmediğinde gelen sözler: "müzik" diye aramak rastgele bir şarkı çalıyordu (2026-12-22)
+_BELIRSIZ = {"", "müzik", "müziği", "müzikler", "biraz müzik", "bir müzik", "şarkı", "bir şarkı", "şarkılar",
+             "bir şey", "bir şeyler", "herhangi bir şey", "music", "spotify"}
+
+
+def _spotify_devam(hwnd: int | None, onceki: int) -> tuple[bool, str]:
+    """Spotify'ı kaldığı yerden çaldırır; kapalıysa açar. "Oynat" yalnızca Spotify'ın penceresine
+    gönderilir (genel medya tuşu tarayıcıdaki videoya gidebilir); zaten çalıyorsa etkisizdir."""
+    from . import pencere
+    u = ctypes.windll.user32
+
+    def calan() -> str:
+        baslik = pencere._baslik(hwnd) if hwnd else ""
+        return "" if baslik.lower() in ("", *_SPOTIFY_BOS) else baslik.replace(" - ", ", ", 1)
+
+    if calan():
+        return True, f"Zaten çalıyor: {calan()}."
+    acikti = hwnd is not None
+    if not acikti:
+        try:
+            _spotify_ac("spotify:", False)
+        except OSError:
+            gunluk.kaydet("spotify_cal: adres acilamadi")
+            return False, "Spotify yüklü değil gibi."
+        threading.Thread(target=_odagi_koru, args=(onceki, 8.0), daemon=True).start()
+    bitis = time.monotonic() + (4 if acikti else 20)
+    while time.monotonic() < bitis:
+        if not hwnd or not u.IsWindow(hwnd):  # açılışta pencere değişebiliyor
+            hwnd = _program_penceresi("spotify")
+        if hwnd:
+            u.PostMessageW(hwnd, 0x0319, hwnd, 46 << 16)  # WM_APPCOMMAND, APPCOMMAND_MEDIA_PLAY
+        for _ in range(10):
+            time.sleep(0.1)
+            if calan():
+                return True, f"Çalıyorum: {calan()}."
+    gunluk.kaydet("spotify_cal: devam " + ("etmedi" if hwnd else "pencere yok"))
+    return False, "Spotify'da kaldığın yerden devam edemedim. Ne çalayım?"
+
+
 def spotify_cal(hedef: str = "", konum: str = "", deger: str = "") -> tuple[bool, str]:
-    """hedef: şarkı, sanatçı ya da çalma listesi adı. Spotify'da arar, en üstteki sonucu çalar."""
+    """hedef: şarkı, sanatçı ya da çalma listesi adı. Spotify'da arar, en üstteki sonucu çalar.
+    Belli bir şey istenmediyse ("müzik aç") kaldığı yerden devam eder."""
     import uiautomation as auto
     from . import klavye, pencere
     sorgu = " ".join(hedef.split())
-    if not sorgu:
-        return False, "Spotify'da ne çalayım?"
     u = ctypes.windll.user32
     onceki = u.GetForegroundWindow()
     if pencere._program_adi(klavye._pid(onceki)) == "spotify":
         onceki = 0  # Spotify zaten öndeyse geri verilecek bir şey yok
     hwnd = _program_penceresi("spotify")
+    if sorgu.lower() in _BELIRSIZ:
+        return _spotify_devam(hwnd, onceki)
     acikti = hwnd is not None
     gizliydi = acikti and not u.IsWindowVisible(hwnd)
     kucuktu = acikti and bool(u.IsIconic(hwnd))

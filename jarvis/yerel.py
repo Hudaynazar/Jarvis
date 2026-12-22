@@ -107,6 +107,7 @@ KURALLAR: list[tuple[str, object]] = [
     (r"(?:sesi|ses) yüzde " + _SAYI + _YAP,
      lambda m: [_adim("ses", deger=str(min(100, _sayi(m["sayi"]))))]),
     (r"(?:(?:müziği|müzik|şarkıyı|videoyu) )?(?:durdur|duraklat)|(?:müziği|şarkıyı) kapat", lambda m: [_adim("medya", deger="duraklat")]),
+    (r"(?:biraz )?müzik (?:aç|çal|başlat)", lambda m: [_adim("spotify_cal")]),  # kaldığı yerden
     (r"(?:(?:müziği|müzik|şarkıyı|şarkı|videoyu) )?(?:başlat|oynat|devam ettir|devam et|çal)", lambda m: [_adim("medya", deger="oynat")]),
     (r"(?:sonraki şarkı(?:ya geç)?|sonraki şark[ıi](?:yı|ye|ya) geç|şarkıyı geç|sonraki şarkıyı aç)",
      lambda m: [_adim("medya", deger="sonraki")]),

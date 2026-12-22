@@ -114,8 +114,9 @@ Kullanabileceğin eylemler (her adımın eylemi):
   Kişi adı söylenmeden "WhatsApp'a ... yaz" denirse sohbet_ac EKLEME (açık sohbete yazılır).
 - spotify_cal: Spotify'da şarkı, sanatçı, albüm ya da çalma listesi arar ve en üstteki sonucu çalar.
   hedef = aranacak ad, söylendiği gibi ("Spotify'da Tarkan çal" -> "Tarkan", "Duman'dan Bu Akşam'ı
-  aç" -> "Duman Bu Akşam", "biraz rock müzik çal" -> "rock"). Belli bir şey söylenmeden "müziği
-  başlat/devam ettir" denirse spotify_cal değil medya kullan.
+  aç" -> "Duman Bu Akşam", "biraz rock müzik çal" -> "rock"). Ne çalınacağı söylenmeden müzik istenirse ("müzik aç",
+  "Spotify'dan müzik aç", "bir şeyler çal") hedef boş: kaldığı yerden devam eder. Duran müziği
+  "devam ettir/başlat" denirse spotify_cal değil medya kullan.
 - discord: Discord'da kendi mikrofonunu ve kulaklığını yönetir. deger = "sustur" ("mikrofonumu
   kapat", "sesimi kapat", "beni sustur"), "konuş" ("mikrofonumu aç", "susturmayı kaldır"),
   "sağırlaştır" ("kulaklığımı kapat", "kimseyi duymayayım"), "duy" ("sağırlaştırmayı kaldır").
