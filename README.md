@@ -70,6 +70,9 @@ Model bulunamadı hatası alırsan `.venv\Scripts\python modeller.py` ile listey
     ("Steam" -> "zihnini") o yanlış duyuşu da ad olarak öğrenir: sonra "zihnini kapat" da yerelde çalışır.
     Ezber YALNIZCA BELLEKTE: diske yazılmaz, Jarvis kapanınca silinir. Mesaj yazma gibi serbest metinli
     komutlar ezberlenmez.
+  - Sık komutların farklı söylenişleri de internetsiz: "müziği durdurur musun", "sesi biraz kıs", "bir sonraki
+    şarkıya geç", "mikrofonumu kapat", "Spotify'ı kapatır mısın". "Müziği kapatma" gibi benzeyen ama tersini
+    söyleyen cümleler yerelde çalıştırılmaz, Gemini'ye sorulur.
   - Uygulama adları da internetsiz: "Spotify'ı aç", "Discord'u kapat", "Chrome'u öne getir",
     "Discord'un sesini kıs". Ad, "Jarvis" için açık olan İngilizce Vosk modeliyle yalnızca bilgisayardaki
     uygulama adları dinlenerek duyulur; fiil Türkçe modelden alınır.

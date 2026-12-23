@@ -11,6 +11,7 @@ Sınırlar (2026-12-15 ölçümü, sentetik Türkçe sesle):
   (2026-12-17). Türkçe sözlükte olan adlar (WhatsApp, Not Defteri, Hesap Makinesi) Türkçe modelle.
 - Kurallar cümlenin TAMAMINA uymalı; fazladan bir şey varsa ("sesi kıs ve Discord'u aç") ya da
   Vosk bir kelimeden emin değilse None döner ve komut her zamanki gibi Gemini'ye gider.
+- Kural tutmazsa ses bir de yalnızca bilinen cümlelerle dinlenir (_kalip_duy, 2026-12-23).
 - WhatsApp'a yazılacak mesajda her kelimeden çok emin olmalı (yanlış yazı birine gitmesin); "diye",
   "kalp koy" gibi yorum isteyen mesajlar Gemini'ye bırakılır.
 """
@@ -124,6 +125,85 @@ KURALLAR: list[tuple[str, object]] = [
 ]
 
 
+# ---- İkinci dinleme: yalnızca bilinen cümleler (2026-12-23) ----
+# Serbest tanıma sık komutları ufak hatalarla duyuyor ("aç" -> "ağaç", "kıs" -> "kız") ve kalıplar
+# dar kalıyordu. Kural tutmazsa aynı ses bir de yalnızca aşağıdaki cümlelerle (gramer) dinlenir.
+# Gramer her sesi bir cümleye benzetmeye çalışır; bu yüzden: (1) serbest duyulan metin de o cümleye
+# benzemeli, (2) benzeyen ama komut olmayan cümleler ("müziği kapatma", "ışığı kapat") TUZAK olarak
+# gramerde durur, onlara uyarsa komut Gemini'ye gider.
+
+def _cumleler() -> dict[str, list[Adim] | None]:
+    t: dict[str, list[Adim] | None] = {}
+
+    def ekle(adim: Adim | None, *kaliplar: str) -> None:
+        for kalip in kaliplar:  # "a|b c|d" -> a c, a d, b c, b d ("_" boşluk, "-" hiçbiri)
+            cumleler = [""]
+            for parca in kalip.split():
+                cumleler = [f"{c} {'' if s == '-' else s.replace('_', ' ')}".strip()
+                            for c in cumleler for s in parca.split("|")]
+            for c in cumleler:
+                t.setdefault(c, None if adim is None else [adim])
+
+    # Modelin sözlüğünde olmayan sözler yerine duyduğu biçimler de yazılı: "şarkıya" -> "şarkıyı",
+    # "duraklat" -> "duraklar", "kısar mısın" -> "kıs mısın", "musun" -> "mısın"
+    muzik = "müziği|şarkıyı|videoyu"
+    ekle(_adim("medya", deger="duraklat"), "durdur|duraklat|duraklar|durdurur_musun|durdurur_mısın",
+         muzik + " durdur|duraklat|duraklar|durdurur_musun|durdurur_mısın|duraklatır_mısın", "müziği|şarkıyı kapat|kapatır_mısın")
+    ekle(_adim("medya", deger="oynat"), "devam_et|devam_ettir|oynat",
+         muzik + " başlat|oynat|devam_ettir|devam_ettirir_misin|başlatır_mısın")
+    ekle(_adim("medya", deger="sonraki"), "-|bir sonraki|diğer şarkı|şarkıya_geç|şarkıyı_geç|şarkıyı_aç|şarkıya_geçer_misin|şarkıyı_geçer_misin",
+         "şarkıyı geç|değiştir|değiştirir_misin|atla")
+    ekle(_adim("medya", deger="önceki"), "-|bir önceki şarkı|şarkıya_dön|şarkıyı_dön|şarkıya_geç|şarkıyı_geç|şarkıyı_aç")
+    ekle(_adim("spotify_cal"), "-|bana|biraz|bana_biraz müzik aç|çal|açar_mısın|çalar_mısın", "müziği aç|açar_mısın")
+    ekle(_adim("ses", deger="azalt"), "sesi -|biraz kıs|azalt|düşür|kısar_mısın|kıs_mısın|azaltır_mısın")
+    ekle(_adim("ses", deger="artır"), "sesi -|biraz aç|artır|yükselt|açar_mısın|yükseltir_misin")
+    ekle(_adim("ses", deger="kapat"), "sesi kapat|kapatır_mısın", "sessize al")
+    ekle(_adim("discord", deger="sustur"), "mikrofonu|mikrofonumu kapat|kapatır_mısın")
+    ekle(_adim("discord", deger="konuş"), "mikrofonu|mikrofonumu aç|açar_mısın")
+    for c in ("ekranıma bak", "ekrana bak", "ekranda ne yazıyor", "ekranda ne var", "ekranda ne görüyorsun",
+              "bu hata ne demek", "burada ne yazıyor"):
+        ekle(_adim("ekran_bak", hedef=c), c.replace(" ", "_"))
+    ekle(_adim("saat"), "saat kaç")
+    ekle(_adim("hava", deger="şimdi"), "-|bugün hava nasıl", "hava durumu -|nasıl")
+    ekle(_adim("hava", deger="1"), "yarın hava nasıl")
+    # Tuzaklar: benziyor ama bu komutlar değil
+    ekle(None, muzik + "|sesi|mikrofonu|mikrofonumu kapatma|açma|durdurma|kısma|değiştirme",
+         "ışığı|bilgisayarı|pencereyi|sekmeyi|sekme|sekmesini|dosyayı|klasörü|kapıyı|televizyonu|kamerayı|kameramı|ekranı|telefonu|uygulamayı|oyunu"
+         " kapat|aç|kapatır_mısın", muzik + " sil|indir|kaydet|gönder|beğen|sevmedim|bul",
+         "sesi kaydet", "sesli mesaj_at|mesaj", "gönder", "mikrofonumu test_et", "ekranı kaydet",
+         "bu şarkıyı|şarkıyı|şarkının kim_söylüyor|adı_ne", "saat kaçta", "yaz", "müzik nasıl_yapılır|sustu")
+    return t
+
+
+CUMLE_GUVEN = 0.70       # gramerle duyulan her kelime için
+CUMLE_BENZERLIK = 80     # serbest duyulan metinle benzerlik (0-100)
+_cumle_onbellek: tuple | None = None
+_son_kalip: tuple | None = None  # (cümle, güven, benzerlik): yalnızca bellekte, ölçüm için
+
+
+def _kalip_duy(wav: bytes, metin: str) -> tuple[str, list[Adim]] | None:
+    """Sesi bilinen cümlelerle dinler; emin olunan bir komutsa (cümle, adımlar) döndürür."""
+    global _cumle_onbellek, _son_kalip
+    from rapidfuzz import fuzz
+    _son_kalip = None
+    if len(metin.split()) > 6:
+        return None
+    if _cumle_onbellek is None or _cumle_onbellek[0] is not _model:
+        t = {c: a for c, a in _cumleler().items()
+             if all(_model.vosk_model_find_word(k) >= 0 for k in c.split())}
+        _cumle_onbellek = (_model, t, json.dumps([*t, "[unk]"], ensure_ascii=False))
+    _, tablo, gramer = _cumle_onbellek
+    duyulan = _tani(_model, wav, gramer)
+    if not duyulan:
+        return None
+    cumle, guven = " ".join(k for k, *_ in duyulan), min(g for _, g, *_ in duyulan)
+    benzerlik = fuzz.ratio(cumle.replace(" ", ""), metin.replace(" ", ""))
+    _son_kalip = (cumle, round(guven, 2), round(benzerlik))
+    if guven < CUMLE_GUVEN or benzerlik < CUMLE_BENZERLIK or not tablo.get(cumle):
+        return None
+    return cumle, [a.model_copy() for a in tablo[cumle]]
+
+
 def _gonder_kurali(metin: str, kelimeler: list[tuple[str, float]]) -> list[Adim] | None:
     # gönder geri alınamaz: tek kelimeden çok emin olmalı
     if metin == "gönder" and son_yaz_hedefi and kelimeler[0][1] >= MESAJ_GUVEN:
@@ -154,7 +234,8 @@ def _whatsapp_yaz(metin: str, kelimeler: list[tuple[str, float]]) -> list[Adim] 
 
 _FIILLER = [  # (Türkçe modelin adın ardından duyduğu kısım, eylem, deger)
     (r"(?:aç|ağaç|saç|yaç|ç|başlat)", "uygulama_ac", ""),
-    (r"kapat", "uygulama_kapat", ""),
+    (r"(?:açar mısın|açsana)", "uygulama_ac", ""),
+    (r"kapat(?:ır mısın|sana)?", "uygulama_kapat", ""),
     (r"(?:küçült|küçüldü|küçük|arka plana(?: al| ali)?|arkaya al|aşağı al|gizle)", "kucult", ""),
     (r"(?:öne getir|öne getirir|göster)", "one_getir", ""),
     (r"(?:\S+ )?sesini (?:kıs|azalt|düşür)", "ses", "azalt"),
@@ -228,16 +309,43 @@ def _fiil_adimi(hedef: str, fiil: str, guven: float) -> list[Adim] | None:
     return None
 
 
+# Adın ardından gelen kısmı yalnızca bu sözlerle dinle: "kapat" serbest tanımada sık düşük güvenle ya da
+# yanlış ("kapatılmasın", "akçay mısın") çıkıyor. Son satır tuzak: uyarsa komut Gemini'ye gider.
+_FIIL_SOZLERI = ["aç", "açar mısın", "kapat", "kapatır mısın", "küçült", "arka plana al", "öne getir", "göster",
+                 "sesini kıs", "sesini aç", "sesini kapat",
+                 "kapatma", "açma", "yaz", "gönder", "çal", "ara", "sustur", "sustu", "bul", "bak", "oku", "sil", "yap",
+                 "açık mı", "kapalı mı", "nasıl", "güncelle", "indir", "ne", "sekme", "oyun", "şarkı", "müzik", "ve"]
+FIIL_GUVEN = 0.90
+
+
+def _fiil_coz(hedef: str, wav: bytes, kuyruk: list) -> list[Adim] | None:
+    """kuyruk: adın ardından serbest tanımayla duyulan kelimeler (kelime, güven, başlangıç, bitiş)."""
+    from rapidfuzz import fuzz
+    metin, guven = " ".join(k for k, *_ in kuyruk), min(g for _, g, *_ in kuyruk)
+    if adim := _fiil_adimi(hedef, metin, guven):
+        return adim
+    if len(kuyruk) > 3:
+        return None
+    bas = 44 + int(max(0.0, kuyruk[0][2] - 0.1) * 16000) * 2
+    sozler = [s for s in _FIIL_SOZLERI if all(_model.vosk_model_find_word(k) >= 0 for k in s.split())]
+    duyulan = _tani(_model, wav[:44] + wav[bas:], json.dumps([*sozler, "[unk]"], ensure_ascii=False))
+    if not duyulan or min(g for _, g, *_ in duyulan) < FIIL_GUVEN:
+        return None
+    fiil = " ".join(k for k, *_ in duyulan)
+    if fuzz.ratio(fiil.replace(" ", ""), metin.replace(" ", "")) < 50:
+        return None  # serbest tanıma bambaşka bir şey duydu
+    return _fiil_adimi(hedef, fiil, FIIL_GUVEN)
+
+
 def _uygulama_komutu(wav: bytes, metin: str, zamanli) -> list[Adim] | None:
     gramer, esle, tr_desen = _gramer()
     # 1) Türkçe sözlükteki adlar: Türkçe model zaten doğru duyuyor
     if tr_desen and (m := tr_desen[0].fullmatch(metin)):
         n = len(m["ad"].split())
         ad_guven = min(g for _, g, *_ in zamanli[:n])
-        fiil_guven = min(g for _, g, *_ in zamanli[n:])
         hedef = next(ad for desen, ad in tr_desen[1] if desen.fullmatch(m["ad"]))
         # Fiil Türkçe modelde sık düşük güvenle çıkıyor ("ağaç" 0.4); kalıba tam uyması yeterli
-        if ad_guven >= GUVEN and (adim := _fiil_adimi(hedef, m["fiil"], fiil_guven)):
+        if ad_guven >= GUVEN and (adim := _fiil_coz(hedef, wav, zamanli[n:])):
             return adim
     # 2) İngilizce adlar: yalnızca uygulama adlarını dinleyen İngilizce gramerle
     if _en_model is None or len(esle) == 0:
@@ -257,11 +365,11 @@ def _uygulama_komutu(wav: bytes, metin: str, zamanli) -> list[Adim] | None:
     ad_bas, ad_son = ad_kelimeleri[0][2], ad_kelimeleri[-1][3]
     if any((b + s) / 2 < ad_bas for _, _, b, s in zamanli):
         return None  # addan önce bir şey söylenmiş ("sesi kıs ve Discord'u aç")
-    kuyruk = [(k, g) for k, g, b, s in zamanli if (b + s) / 2 > ad_son]
+    kuyruk = [k for k in zamanli if (k[2] + k[3]) / 2 > ad_son]
     if not kuyruk:
         return None
     hedef = esle[" ".join(k for k, *_ in ad_kelimeleri)]
-    return _fiil_adimi(hedef, " ".join(k for k, _ in kuyruk), min(g for _, g in kuyruk))
+    return _fiil_coz(hedef, wav, kuyruk)
 
 
 # ---- Ezber: Gemini'nin çözdüğü komutlardan öğrenme (YALNIZCA BELLEKTE; kullanıcı kararı 2026-12-17) ----
@@ -381,6 +489,13 @@ def anla(wav: bytes) -> Plan | None:
             adimlar = _uygulama_komutu(wav, metin, zamanli)
         except Exception as hata:
             gunluk.hata("yerel uygulama", hata)
+    if not adimlar:
+        try:
+            if kalip := _kalip_duy(wav, metin):
+                metin, adimlar = kalip
+                gunluk.kaydet("yerel: ikinci dinleme tuttu")  # yalnızca olay, cümle yazılmaz
+        except Exception as hata:
+            gunluk.hata("yerel kalip", hata)
     if not adimlar:
         if bulunan := _ezberden(metin, zamanli):
             adimlar, kaynak = bulunan
